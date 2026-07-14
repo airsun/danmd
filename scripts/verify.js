@@ -490,6 +490,8 @@ async function verifyBrowser() {
     assert(idleLayout.leftSignalVisible, "idle Zen keeps a left-edge signal");
     assert(idleLayout.leftSignalWidth <= 2, `left signal is at most 2 px wide (${idleLayout.leftSignalWidth})`);
     assert(idleLayout.leftSignalHeight <= 40, `left signal is at most 40 px tall (${idleLayout.leftSignalHeight})`);
+    assertEqual(idleLayout.topIntentHeight, 16, "desktop top intent zone is exactly 16 px tall");
+    assertEqual(idleLayout.leftIntentWidth, 16, "desktop left intent zone is exactly 16 px wide");
     await page.emulateMedia({ reducedMotion: "reduce" });
     const reducedMotionTopBar = await page.evaluate(() => getComputedStyle(document.querySelector(".reading-bar")).transitionDuration);
     assertEqual(reducedMotionTopBar, "0s", "reduced-motion Zen reading bar transition is disabled");
@@ -560,6 +562,23 @@ async function verifyBrowser() {
     await waitForDocPath(page, "architecture.md");
     await page.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "idle");
     await assertReadingPreference(page, "zen");
+    const architectureSavedScrollY = await page.evaluate(() => {
+      window.scrollTo(0, Math.min(360, document.documentElement.scrollHeight - window.innerHeight));
+      return window.scrollY;
+    });
+    assert(architectureSavedScrollY > 0, "Related document has a nonzero scroll position to restore");
+    await page.dispatchEvent(".zen-left-intent", "pointerover");
+    await page.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "rail");
+    await page.click(".rail-doc [data-doc-path='README.md']");
+    await waitForDocPath(page, "README.md");
+    await page.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "idle");
+    await page.dispatchEvent(".zen-left-intent", "pointerover");
+    await page.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "rail");
+    await page.click(".rail-doc [data-doc-path='architecture.md']");
+    await waitForDocPath(page, "architecture.md");
+    await page.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "idle");
+    await assertScrollRestored(page, architectureSavedScrollY, "unpinned rail selection restores the destination document scroll");
+    await assertReadingPreference(page, "zen");
     await openDocument(page, "README.md");
     await waitForDocPath(page, "README.md");
     await closeReadingEntry(page, "architecture.md");
@@ -597,11 +616,15 @@ async function verifyBrowser() {
     assertEqual(await page.evaluate(() => document.activeElement?.classList.contains("reader")), true, "Escape returns focus to the reader");
 
     await page.dispatchEvent(".zen-top-intent", "pointerover");
+    await page.locator("[data-focus-diagram='diagram-0']").scrollIntoViewIfNeeded();
+    const diagramScrollBeforeFocus = await page.evaluate(() => window.scrollY);
     await page.click("[data-focus-diagram='diagram-0']");
     await page.waitForSelector(".focus-layer");
     assertEqual((await readZenChromeState(page)).exposure, "idle", "object Focus returns unpinned chrome to idle");
     await page.keyboard.press("Escape");
     await page.waitForSelector(".focus-layer", { state: "detached" });
+    await assertScrollRestored(page, diagramScrollBeforeFocus, "Diagram Focus restores the exact pre-open document scroll");
+    await assertReadingPreference(page, "zen");
 
     await page.dispatchEvent(".zen-left-intent", "pointerover");
     await page.waitForFunction(() => document.querySelector(".reading-rail").getBoundingClientRect().left >= 0);
@@ -887,6 +910,8 @@ async function verifyBrowser() {
 
     await page.click(".zen-mode-button");
     await assertReadingPreference(page, "zen");
+    await page.locator("[data-focus-table='table-1']").scrollIntoViewIfNeeded();
+    const tableScrollBeforeFocus = await page.evaluate(() => window.scrollY);
     await page.click("[data-focus-table='table-1']");
     await page.waitForSelector(".focus-layer-table");
     await assertSoftFocusSurface(page, "Table Focus", { theme: "dark" });
@@ -960,6 +985,7 @@ async function verifyBrowser() {
 
     await page.keyboard.press("Escape");
     await page.waitForSelector(".focus-layer", { state: "detached" });
+    await assertScrollRestored(page, tableScrollBeforeFocus, "Table Focus restores the exact pre-open document scroll");
     await assertReadingPreference(page, "zen");
     await expectText(page, ".markdown-body h1", "Checkout Route Decision Matrix");
     const returnedToTable = await page.$eval("[data-table-id='table-1']", (figure) => {
@@ -1065,6 +1091,8 @@ async function verifyBrowser() {
 
     await page.click(".zen-mode-button");
     await assertReadingPreference(page, "zen");
+    await page.locator("[data-focus-code='code-0']").scrollIntoViewIfNeeded();
+    const codeScrollBeforeFocus = await page.evaluate(() => window.scrollY);
     await page.click("[data-focus-code='code-0']");
     await page.waitForSelector(".focus-layer-code");
     await assertSoftFocusSurface(page, "Code Focus", { theme: "dark" });
@@ -1159,6 +1187,7 @@ async function verifyBrowser() {
 
     await page.keyboard.press("Escape");
     await page.waitForSelector(".focus-layer", { state: "detached" });
+    await assertScrollRestored(page, codeScrollBeforeFocus, "Code Focus restores the exact pre-open document scroll");
     await assertReadingPreference(page, "zen");
     await expectText(page, ".markdown-body h1", "Checkout Route Code Runbook");
     const returnedToCode = await page.$eval("[data-code-id='code-0']", (figure) => {
@@ -1482,6 +1511,7 @@ async function captureDeepZenAuditScreenshots(browser, baseUrl) {
     await desktop.goto(baseUrl, { waitUntil: "networkidle" });
     await desktop.click(".zen-mode-button");
     await desktop.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "idle");
+    await waitForCompositorSettle(desktop);
     const idle = await readZenChromeLayout(desktop);
     assert(idle.singleColumn && !idle.barVisible && !idle.railVisible, "desktop idle audit capture has only the document column");
     await desktop.screenshot({ path: "/tmp/danmd-deep-zen-desktop-idle.png", fullPage: false });
@@ -1489,6 +1519,7 @@ async function captureDeepZenAuditScreenshots(browser, baseUrl) {
     const baseline = { left: idle.bodyLeft, width: idle.bodyWidth, scrollY: idle.scrollY };
     await desktop.hover(".zen-top-intent");
     await desktop.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "top");
+    await waitForCompositorSettle(desktop);
     const top = await readZenChromeLayout(desktop);
     assert(top.barVisible && !top.railVisible, "desktop top audit capture exposes only the reading bar");
     assertEqual(top.bodyLeft, baseline.left, "desktop top audit capture preserves document position");
@@ -1501,15 +1532,24 @@ async function captureDeepZenAuditScreenshots(browser, baseUrl) {
 
     await desktop.hover(".zen-left-intent");
     await desktop.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "rail");
+    await desktop.waitForFunction(() => {
+      const rail = document.querySelector(".reading-rail");
+      const expectedWidth = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--zen-rail-max"));
+      const rect = rail?.getBoundingClientRect();
+      return Boolean(rect) && Math.abs(rect.left) <= 0.5 && Math.abs(rect.width - expectedWidth) <= 0.5;
+    });
+    await waitForCompositorSettle(desktop);
     const rail = await readZenChromeLayout(desktop);
     assert(rail.railVisible && !rail.barVisible, "desktop rail audit capture exposes only the rail");
     assertEqual(rail.bodyLeft, baseline.left, "desktop rail audit capture preserves document position");
     assertEqual(rail.bodyWidth, baseline.width, "desktop rail audit capture preserves document width");
+    await waitForCompositorSettle(desktop);
     await desktop.screenshot({ path: "/tmp/danmd-deep-zen-desktop-rail.png", fullPage: false });
 
     await desktop.click(".rail-pin-button");
     await desktop.hover(".zen-top-intent");
     await desktop.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "top");
+    await waitForCompositorSettle(desktop);
     const pinned = await readZenChromeLayout(desktop);
     assert(pinned.barVisible && pinned.railVisible, "desktop pinned audit capture is the explicit coexistence case");
     assertEqual(pinned.bodyLeft, baseline.left, "desktop pinned audit capture preserves document position");
@@ -2053,6 +2093,12 @@ async function waitForCompositorSettle(page) {
   });
 }
 
+async function assertScrollRestored(page, expectedScrollY, label) {
+  await page.waitForFunction((expected) => Math.abs(window.scrollY - expected) <= 1, expectedScrollY);
+  const actualScrollY = await page.evaluate(() => window.scrollY);
+  assert(Math.abs(actualScrollY - expectedScrollY) <= 1, `${label} (${actualScrollY} vs ${expectedScrollY})`);
+}
+
 async function readZenChromeState(page) {
   return page.evaluate(() => {
     const root = document.documentElement;
@@ -2095,11 +2141,15 @@ async function readZenChromeLayout(page) {
     const body = document.querySelector(".markdown-body");
     const progress = document.querySelector(".zen-progress-track");
     const leftSignal = document.querySelector(".zen-left-signal");
+    const topIntent = document.querySelector(".zen-top-intent");
+    const leftIntent = document.querySelector(".zen-left-intent");
     const barRect = bar.getBoundingClientRect();
     const railRect = rail.getBoundingClientRect();
     const bodyRect = body.getBoundingClientRect();
     const progressRect = progress.getBoundingClientRect();
     const signalRect = leftSignal.getBoundingClientRect();
+    const topIntentRect = topIntent.getBoundingClientRect();
+    const leftIntentRect = leftIntent.getBoundingClientRect();
     const columns = getComputedStyle(layout).gridTemplateColumns;
     return {
       gridTemplateColumns: columns,
@@ -2114,6 +2164,8 @@ async function readZenChromeLayout(page) {
       leftSignalVisible: visible(leftSignal),
       leftSignalWidth: signalRect.width,
       leftSignalHeight: signalRect.height,
+      topIntentHeight: Math.round(topIntentRect.height),
+      leftIntentWidth: Math.round(leftIntentRect.width),
       barHeight: barRect.height,
       railWidth: railRect.width,
       bodyLeft: Math.round(bodyRect.left),

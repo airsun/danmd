@@ -204,6 +204,9 @@ function normalizeReadingList(readingList, activePath) {
 }
 
 async function loadDocument(filePath, options = {}) {
+  const returnToMobileBar = state.readingPreference === "zen"
+    && isMobileReadingViewport()
+    && state.mobileRailOpen;
   const loadRun = ++state.loadRun;
   saveScrollPosition();
 
@@ -225,6 +228,10 @@ async function loadDocument(filePath, options = {}) {
   state.document = documentPayload;
   state.readingList = normalizeReadingList(state.readingList, filePath);
   resetZenChromeState();
+  if (returnToMobileBar) {
+    state.zenChromeExposure = "top";
+    state.mobileRailOpen = false;
+  }
   state.switcherOpen = false;
   state.themeMenuOpen = false;
   state.renderingMenuOpen = false;
@@ -232,6 +239,12 @@ async function loadDocument(filePath, options = {}) {
   cancelEnhancementWork("idle");
   persistState();
   renderReader();
+  if (returnToMobileBar) {
+    scheduleMobileZenChromeCollapse();
+    requestAnimationFrame(() => {
+      document.querySelector(".mobile-rail-button")?.focus({ preventScroll: true });
+    });
+  }
 
   const stored = loadStoredState();
   const scrollY = options.restoreScroll ? stored.scrollPositions?.[filePath] ?? 0 : 0;
@@ -1528,6 +1541,7 @@ function syncZenChromePresentation() {
   const rail = document.querySelector(".reading-rail");
 
   bar?.classList.toggle("is-exposed", topExposed);
+  bar?.toggleAttribute("inert", zen && mobile && !topExposed);
   rail?.classList.toggle("is-expanded", railExposed);
 
   if (rail) {
@@ -1569,8 +1583,34 @@ function watchReadingViewport() {
   watchReadingViewport.initialized = true;
 }
 
+function openMobileZenBar() {
+  if (state.readingPreference !== "zen" || !isMobileReadingViewport()) {
+    return;
+  }
+  cancelMobileZenChromeCollapse();
+  state.zenChromeExposure = "top";
+  syncZenChromePresentation();
+  scheduleMobileZenChromeCollapse();
+}
+
+function scheduleMobileZenChromeCollapse() {
+  cancelMobileZenChromeCollapse();
+  if (state.readingPreference !== "zen" || !isMobileReadingViewport() || state.mobileRailOpen) {
+    return;
+  }
+  mobileZenChromeCollapseTimer = window.setTimeout(() => {
+    mobileZenChromeCollapseTimer = 0;
+    const bar = document.querySelector(".reading-bar");
+    if (bar?.matches(":focus-within") || state.themeMenuOpen || state.renderingMenuOpen || state.switcherOpen) {
+      scheduleMobileZenChromeCollapse();
+      return;
+    }
+    setZenChromeExposure("idle");
+  }, MOBILE_ZEN_CHROME_COLLAPSE_DELAY_MS);
+}
+
 function openMobileRail() {
-  cancelZenChromeCollapse();
+  cancelMobileZenChromeCollapse();
   state.railPinned = false;
   state.mobileRailOpen = true;
   state.zenChromeExposure = "top";
@@ -1583,6 +1623,7 @@ function closeMobileRail() {
   state.zenChromeExposure = "top";
   syncZenChromePresentation();
   document.querySelector(".mobile-rail-button")?.focus({ preventScroll: true });
+  scheduleMobileZenChromeCollapse();
 }
 
 function zenSurfaceForElement(element) {
@@ -1640,18 +1681,33 @@ function handleZenPointerOut(event) {
 
 function handleZenFocusIn(event) {
   const surface = zenSurfaceForElement(event.target);
-  if (surface && state.readingPreference === "zen") {
-    cancelZenChromeCollapse();
-    setZenChromeExposure(surface);
+  if (!surface || state.readingPreference !== "zen") {
+    return;
   }
+  if (isMobileReadingViewport()) {
+    if (surface === "top") {
+      cancelMobileZenChromeCollapse();
+      setZenChromeExposure("top");
+    }
+    return;
+  }
+  cancelZenChromeCollapse();
+  setZenChromeExposure(surface);
 }
 
 function handleZenFocusOut(event) {
   const from = zenSurfaceForElement(event.target);
   const to = zenSurfaceForElement(event.relatedTarget);
-  if (from && from !== to) {
-    scheduleZenChromeCollapse(from);
+  if (!from || from === to) {
+    return;
   }
+  if (isMobileReadingViewport()) {
+    if (from === "top") {
+      scheduleMobileZenChromeCollapse();
+    }
+    return;
+  }
+  scheduleZenChromeCollapse(from);
 }
 
 function scheduleZenChromeCollapse(surface) {
@@ -1717,7 +1773,11 @@ function handleClick(event) {
       return;
     }
     if (action === "show-zen-top" && state.readingPreference === "zen") {
-      setZenChromeExposure("top");
+      if (isMobileReadingViewport()) {
+        openMobileZenBar();
+      } else {
+        setZenChromeExposure("top");
+      }
       return;
     }
     if (action === "show-zen-rail" && state.readingPreference === "zen") {

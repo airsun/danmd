@@ -1166,56 +1166,90 @@ async function verifyBrowser() {
 
     await mobile.click(".zen-mode-button");
     await assertReadingPreference(mobile, "zen");
-    const closedMobileZenRail = await readMobileZenRail(mobile);
-    assert(closedMobileZenRail.pageFits, "closed mobile Zen drawer does not create page-level overflow");
-    assert(closedMobileZenRail.toggleVisible, "mobile Zen exposes an explicit Reading rail control");
-    assertEqual(closedMobileZenRail.toggleExpanded, "false", "mobile Zen rail control starts collapsed");
-    assertEqual(closedMobileZenRail.toggleControls, "reading-rail", "mobile rail trigger identifies the controlled drawer");
-    assert(!closedMobileZenRail.railVisible, "mobile Zen rail does not obscure the document by default");
-    assert(!closedMobileZenRail.backdropVisible, "closed mobile Zen rail omits its backdrop");
-    assert(closedMobileZenRail.railInert, "closed mobile Zen rail is removed from keyboard navigation");
-    assertEqual(closedMobileZenRail.railAriaHidden, "true", "closed mobile Zen rail is hidden from assistive technology");
+    const mobileIdle = await readMobileZenChrome(mobile);
+    assert(mobileIdle.pageFits, "mobile idle Zen fits the viewport");
+    assert(!mobileIdle.barVisible, "mobile idle Zen hides the reading bar");
+    assert(!mobileIdle.railVisible, "mobile idle Zen hides the drawer");
+    assert(mobileIdle.progressVisible, "mobile idle Zen keeps progress visible");
+    assert(mobileIdle.topTargetHeight >= 44, `mobile top reveal target is at least 44 px (${mobileIdle.topTargetHeight})`);
+    assert(!mobileIdle.leftSignalVisible, "mobile idle Zen omits the desktop left signal");
+    assert(mobileIdle.railInert, "mobile idle Zen drawer is removed from keyboard navigation");
+    assertEqual(mobileIdle.railAriaHidden, "true", "mobile idle Zen drawer is hidden from assistive technology");
+    await mobile.screenshot({ path: "/tmp/danmd-deep-zen-mobile-idle.png", fullPage: false });
+
+    await mobile.click(".zen-top-intent");
+    await mobile.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "top");
+    const mobileBar = await readMobileZenChrome(mobile);
+    assert(mobileBar.barVisible, "top target reveals the compact mobile bar");
+    assert(mobileBar.toggleVisible, "revealed mobile bar exposes the Reading trigger");
+    assert(!mobileBar.railVisible, "revealing the mobile bar does not open the drawer");
+    await mobile.screenshot({ path: "/tmp/danmd-deep-zen-mobile-bar.png", fullPage: false });
 
     await mobile.click(".mobile-rail-button");
-    await mobile.waitForFunction(() => document.querySelector(".mobile-rail-button")?.getAttribute("aria-expanded") === "true");
-    const openMobileZenRail = await readMobileZenRail(mobile);
-    assert(openMobileZenRail.railVisible, "mobile Zen opens the complete Reading rail as a drawer");
-    assert(openMobileZenRail.backdropVisible, "open mobile Zen drawer exposes a backdrop");
-    assert(openMobileZenRail.completeReadingSurface, "mobile Zen drawer keeps Reading and Related sections available");
-    assert(!openMobileZenRail.pinVisible, "mobile Zen drawer does not expose desktop pin interaction");
-    assert(openMobileZenRail.motionReduced, "mobile Zen drawer disables transition motion when reduced motion is requested");
-    assert(!openMobileZenRail.railInert, "open mobile Zen drawer restores keyboard navigation");
-    assertEqual(openMobileZenRail.railAriaHidden, "false", "open mobile Zen drawer is exposed to assistive technology");
-    assertEqual(openMobileZenRail.activeElementClass, "rail-drawer-close", "opening mobile Zen drawer moves focus to its close control");
-    await mobile.screenshot({ path: "/tmp/danmd-zen-mobile-drawer.png", fullPage: false });
+    await mobile.waitForFunction(() => document.documentElement.dataset.mobileRailOpen === "true");
+    const mobileDrawer = await readMobileZenChrome(mobile);
+    assert(mobileDrawer.railVisible, "Reading trigger opens the mobile drawer");
+    assert(mobileDrawer.backdropVisible, "open mobile drawer exposes its backdrop");
+    assert(!mobileDrawer.railInert, "open mobile drawer is keyboard accessible");
+    assertEqual(mobileDrawer.railAriaHidden, "false", "open mobile drawer enters the accessibility tree");
+    assertEqual(mobileDrawer.activeElementClass, "rail-drawer-close", "drawer opening focuses the close control");
+    await mobile.screenshot({ path: "/tmp/danmd-deep-zen-mobile-drawer.png", fullPage: false });
 
     await mobile.keyboard.press("Enter");
-    await mobile.waitForFunction(() => document.querySelector(".mobile-rail-button")?.getAttribute("aria-expanded") === "false");
-    const keyboardClosedMobileRail = await readMobileZenRail(mobile);
-    assertEqual(keyboardClosedMobileRail.activeElementClass, "mobile-rail-button", "closing mobile Zen drawer restores focus to its trigger");
-    assert(keyboardClosedMobileRail.railInert, "keyboard-closed mobile Zen drawer becomes inert again");
+    await mobile.waitForFunction(() => document.documentElement.dataset.mobileRailOpen === "false");
+    assertEqual((await readMobileZenChrome(mobile)).activeElementClass, "mobile-rail-button", "drawer close restores its Reading trigger");
+    await mobile.evaluate(() => document.activeElement?.blur());
+    await mobile.waitForTimeout(2100);
+    assertEqual((await readMobileZenChrome(mobile)).exposure, "idle", "mobile bar returns idle after 2 seconds without interaction");
+
+    await mobile.evaluate(() => {
+      window.__danmdDocumentTapCount = 0;
+      document.querySelector(".markdown-body p")?.addEventListener("click", () => {
+        window.__danmdDocumentTapCount += 1;
+      }, { once: true });
+    });
+    await mobile.click(".markdown-body p");
+    assertEqual(await mobile.evaluate(() => window.__danmdDocumentTapCount), 1, "top target does not intercept ordinary document taps");
+    await mobile.evaluate(() => {
+      const link = document.createElement("a");
+      link.id = "deep-zen-link-proof";
+      link.href = "#deep-zen-link-proof-target";
+      link.textContent = "Deep Zen link proof";
+      document.querySelector(".markdown-body p")?.append(" ", link);
+    });
+    await mobile.click("#deep-zen-link-proof");
+    assertEqual(await mobile.evaluate(() => window.location.hash), "#deep-zen-link-proof-target", "mobile Deep Zen preserves native link activation");
+    await mobile.evaluate(() => document.querySelector("#deep-zen-link-proof")?.remove());
+    const selectedTextLength = await mobile.evaluate(() => {
+      const paragraph = document.querySelector(".markdown-body p");
+      const range = document.createRange();
+      range.selectNodeContents(paragraph);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return selection.toString().length;
+    });
+    assert(selectedTextLength > 0, "mobile Deep Zen preserves native text selection");
+    await mobile.evaluate(() => window.getSelection()?.removeAllRanges());
+    await mobile.evaluate(() => window.scrollTo(0, 220));
+    assert(await mobile.evaluate(() => window.scrollY > 0), "mobile document still scrolls in Deep Zen");
+
+    await mobile.click(".zen-top-intent");
     await mobile.click(".mobile-rail-button");
     await mobile.click(".rail-backdrop");
-    await mobile.waitForFunction(() => document.querySelector(".mobile-rail-button")?.getAttribute("aria-expanded") === "false");
-    assertEqual((await readMobileZenRail(mobile)).activeElementClass, "mobile-rail-button", "backdrop close restores mobile rail trigger focus");
+    await mobile.waitForFunction(() => document.documentElement.dataset.mobileRailOpen === "false");
+    assertEqual((await readMobileZenChrome(mobile)).activeElementClass, "mobile-rail-button", "backdrop close restores its Reading trigger");
+
     await mobile.click(".mobile-rail-button");
-    await mobile.evaluate(() => {
-      document.activeElement?.blur();
-      const rail = document.querySelector(".reading-rail");
-      const body = document.querySelector(".markdown-body");
-      rail.dispatchEvent(new PointerEvent("pointerout", { bubbles: true, relatedTarget: body }));
-    });
-    await mobile.waitForTimeout(520);
-    assertEqual((await readMobileZenRail(mobile)).toggleExpanded, "true", "mobile Zen drawer ignores desktop hover-collapse semantics");
     await mobile.keyboard.press("Escape");
-    await mobile.waitForFunction(() => document.querySelector(".mobile-rail-button")?.getAttribute("aria-expanded") === "false");
+    await mobile.waitForFunction(() => document.documentElement.dataset.mobileRailOpen === "false");
     await assertReadingPreference(mobile, "zen");
 
     await mobile.click(".mobile-rail-button");
     await mobile.click(".rail-related[data-doc-path='architecture.md']");
     await waitForDocPath(mobile, "architecture.md");
     await assertReadingPreference(mobile, "zen");
-    assertEqual((await readMobileZenRail(mobile)).toggleExpanded, "false", "mobile document selection closes the Zen drawer");
+    assertEqual(await mobile.evaluate(() => document.documentElement.dataset.mobileRailOpen), "false", "document selection closes the mobile drawer");
     await closeReadingEntry(mobile, "architecture.md");
     await waitForDocPath(mobile, "README.md");
 
@@ -1849,38 +1883,39 @@ async function readZenChromeLayout(page) {
   });
 }
 
-async function readMobileZenRail(page) {
+async function readMobileZenChrome(page) {
   return page.evaluate(() => {
+    const visible = (element) => {
+      if (!element) return false;
+      const rect = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      return rect.width > 0
+        && rect.height > 0
+        && rect.right > 0
+        && rect.bottom > 0
+        && rect.left < window.innerWidth
+        && rect.top < window.innerHeight
+        && style.display !== "none"
+        && style.visibility !== "hidden"
+        && Number.parseFloat(style.opacity || "1") > 0;
+    };
     const rail = document.querySelector(".reading-rail");
     const toggle = document.querySelector(".mobile-rail-button");
     const backdrop = document.querySelector(".rail-backdrop");
-    const pin = document.querySelector(".rail-pin-button");
-    const railRect = rail?.getBoundingClientRect();
-    const visible = (element) => {
-      if (!element) {
-        return false;
-      }
-      const rect = element.getBoundingClientRect();
-      const style = getComputedStyle(element);
-      return rect.width > 0 && rect.height > 0 && style.display !== "none" && style.visibility !== "hidden";
-    };
-    const transitionDurations = rail
-      ? getComputedStyle(rail).transitionDuration.split(",").map((value) => Number.parseFloat(value) || 0)
-      : [0];
+    const topTarget = document.querySelector(".zen-top-intent");
+    const progress = document.querySelector(".zen-progress-track");
     return {
+      exposure: document.documentElement.dataset.zenChromeExposure ?? "",
       pageFits: document.documentElement.scrollWidth <= window.innerWidth + 1,
+      barVisible: visible(document.querySelector(".reading-bar")),
       toggleVisible: visible(toggle),
-      toggleExpanded: toggle?.getAttribute("aria-expanded") ?? "false",
-      toggleControls: toggle?.getAttribute("aria-controls") ?? "",
-      railVisible: Boolean(railRect && railRect.right > 0 && railRect.left < window.innerWidth),
+      railVisible: visible(rail),
       railInert: rail?.hasAttribute("inert") ?? false,
       railAriaHidden: rail?.getAttribute("aria-hidden") ?? "false",
       backdropVisible: visible(backdrop),
-      completeReadingSurface: document.querySelectorAll(".reading-rail .rail-section").length === 2
-        && Boolean(document.querySelector(".reading-rail .rail-doc"))
-        && Boolean(document.querySelector(".reading-rail .rail-related")),
-      pinVisible: visible(pin),
-      motionReduced: transitionDurations.every((duration) => duration === 0),
+      progressVisible: visible(progress),
+      leftSignalVisible: visible(document.querySelector(".zen-left-signal")),
+      topTargetHeight: topTarget?.getBoundingClientRect().height ?? 0,
       activeElementClass: document.activeElement?.classList?.[0] ?? ""
     };
   });

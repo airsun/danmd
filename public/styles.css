@@ -71,7 +71,9 @@
   --focus-shadow: 0 16px 50px oklch(22% 0.02 240 / 14%);
   --focus-soft-shadow: 0 10px 32px oklch(22% 0.02 240 / 10%);
   --rail-width: 18.5rem;
-  --zen-rail-width: 3.25rem;
+  --zen-intent-size: 16px;
+  --zen-bar-height: 48px;
+  --zen-rail-max: 296px;
   --reader-max: 45rem;
   --bar-height: 3.25rem;
   font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
@@ -193,6 +195,7 @@ button {
 }
 
 .reader-shell {
+  position: relative;
   min-height: 100vh;
   min-width: 0;
 }
@@ -444,108 +447,117 @@ button {
 }
 
 :root[data-reading-preference="zen"] .reader-layout {
-  grid-template-columns: var(--zen-rail-width) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+:root[data-reading-preference="zen"] .reader {
+  padding-top: 3.5rem;
+}
+
+:root[data-reading-preference="zen"] .zen-top-intent,
+:root[data-reading-preference="zen"] .zen-left-intent {
+  position: fixed;
+  z-index: 25;
+  display: block;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--accent);
+  cursor: default;
+}
+
+:root[data-reading-preference="zen"] .zen-top-intent {
+  inset: 0 0 auto;
+  width: 100%;
+  height: var(--zen-intent-size);
+}
+
+:root[data-reading-preference="zen"] .zen-progress-track {
+  position: absolute;
+  inset: 0 0 auto;
+  display: block;
+  width: 100%;
+  height: 2px;
+  overflow: hidden;
+  background: color-mix(in oklch, var(--bar-line) 62%, transparent);
+}
+
+:root[data-reading-preference="zen"] .zen-progress-fill {
+  display: block;
+  width: var(--reading-progress, 0%);
+  height: 100%;
+  background: var(--accent);
+  transition: width 120ms ease-out;
+}
+
+:root[data-reading-preference="zen"] .zen-left-intent {
+  inset: 0 auto 0 0;
+  width: var(--zen-intent-size);
+  height: 100vh;
+}
+
+:root[data-reading-preference="zen"] .zen-left-signal {
+  position: absolute;
+  top: calc(50% - 20px);
+  left: 0;
+  width: 2px;
+  height: 40px;
+  background: var(--accent);
+}
+
+:root[data-reading-preference="zen"] .reading-bar {
+  position: fixed;
+  z-index: 40;
+  inset: 0 0 auto;
+  height: var(--zen-bar-height);
+  min-height: var(--zen-bar-height);
+  margin: 0;
+  padding-block: 0;
+  transform: translateY(calc(-100% - 2px));
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 160ms ease, opacity 160ms ease;
+}
+
+:root[data-reading-preference="zen"] .reading-bar.is-exposed {
+  transform: translateY(0);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+:root[data-reading-preference="zen"] .reading-bar .reading-progress {
+  display: none;
 }
 
 :root[data-reading-preference="zen"] .reading-rail {
-  z-index: 30;
-  width: var(--zen-rail-width);
-  overflow-x: hidden;
-  border-right-color: color-mix(in oklch, var(--line) 55%, transparent);
+  position: fixed;
+  z-index: 50;
+  inset: 0 auto 0 0;
+  width: min(var(--zen-rail-max), calc(100vw - 2rem));
+  height: 100vh;
+  max-height: 100vh;
+  overflow: auto;
+  border-right: 1px solid var(--line);
+  background: var(--paper);
+  transform: translateX(-100%);
+  pointer-events: none;
   box-shadow: none;
-  transition: width 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+  transition: transform 160ms ease, box-shadow 160ms ease;
 }
 
 :root[data-reading-preference="zen"] .reading-rail.is-expanded {
-  width: var(--rail-width);
-  border-right-color: var(--line);
+  width: min(var(--zen-rail-max), calc(100vw - 2rem));
+  transform: translateX(0);
+  pointer-events: auto;
   box-shadow: 12px 0 32px oklch(22% 0.02 240 / 12%);
-}
-
-:root[data-theme="dark"][data-reading-preference="zen"] .reading-rail.is-expanded {
-  box-shadow: 12px 0 34px oklch(0% 0 0 / 30%);
-}
-
-:root[data-reading-preference="zen"] .reading-rail:not(.is-expanded) .rail-brand {
-  justify-content: center;
-  padding-inline: 0;
-}
-
-:root[data-reading-preference="zen"] .reading-rail:not(.is-expanded) .rail-brand-full,
-:root[data-reading-preference="zen"] .reading-rail:not(.is-expanded) .rail-heading-label,
-:root[data-reading-preference="zen"] .reading-rail:not(.is-expanded) .rail-doc-text,
-:root[data-reading-preference="zen"] .reading-rail:not(.is-expanded) .rail-doc-close,
-:root[data-reading-preference="zen"] .reading-rail:not(.is-expanded) .rail-empty {
-  display: none;
-}
-
-:root[data-reading-preference="zen"] .reading-rail:not(.is-expanded) .rail-brand-mark {
-  display: block;
-  font-size: 0.9rem;
-  font-weight: 850;
-  text-transform: lowercase;
-}
-
-:root[data-reading-preference="zen"] .reading-rail:not(.is-expanded) .rail-heading {
-  justify-content: center;
-  min-height: 2.4rem;
-  padding: 1rem 0 0.45rem;
-}
-
-:root[data-reading-preference="zen"] .reading-rail:not(.is-expanded) .rail-count {
-  display: grid;
-  min-width: 1.35rem;
-  height: 1.35rem;
-  place-items: center;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  font-size: 0.62rem;
-}
-
-:root[data-reading-preference="zen"] .reading-rail:not(.is-expanded) .rail-list {
-  justify-items: center;
-  padding-inline: 0.25rem;
-}
-
-:root[data-reading-preference="zen"] .reading-rail:not(.is-expanded) .rail-doc {
-  width: 2.55rem;
-  grid-template-columns: 1fr;
-}
-
-:root[data-reading-preference="zen"] .reading-rail:not(.is-expanded) .rail-doc-main,
-:root[data-reading-preference="zen"] .reading-rail:not(.is-expanded) .rail-related {
-  min-height: 2.45rem;
-  justify-content: center;
-  gap: 0;
-  padding: 0;
-}
-
-:root[data-reading-preference="zen"] .reading-rail.is-expanded .rail-brand-mark {
-  display: none;
 }
 
 :root[data-reading-preference="zen"] .reading-rail.is-expanded .rail-pin-button {
   display: grid;
 }
 
-:root[data-reading-preference="zen"] .reading-bar {
-  border-bottom-color: color-mix(in oklch, var(--bar-line) 58%, transparent);
-  background: color-mix(in oklch, var(--bar-bg) 82%, transparent);
-}
-
-:root[data-reading-preference="zen"] .reader-pref-button,
-:root[data-reading-preference="zen"] .open-docs-button {
-  opacity: 0.62;
-  transition: opacity 120ms ease, border-color 120ms ease, background 120ms ease;
-}
-
-:root[data-reading-preference="zen"] .reader-pref-button:hover,
-:root[data-reading-preference="zen"] .reader-pref-button:focus-visible,
-:root[data-reading-preference="zen"] .reader-pref-button[aria-expanded="true"],
-:root[data-reading-preference="zen"] .zen-mode-button,
-:root[data-reading-preference="zen"] .open-docs-button:hover,
-:root[data-reading-preference="zen"] .open-docs-button:focus-visible {
-  opacity: 1;
+:root[data-reading-preference="zen"] .rail-brand-mark {
+  display: none;
 }
 
 .reading-bar {
@@ -1820,6 +1832,34 @@ button {
 }
 
 @media (max-width: 680px) {
+  :root[data-reading-preference="zen"] .reader {
+    padding-top: 0;
+  }
+
+  :root[data-reading-preference="zen"] .zen-top-intent,
+  :root[data-reading-preference="zen"] .zen-left-intent {
+    display: none;
+  }
+
+  :root[data-reading-preference="zen"] .reading-bar {
+    position: sticky;
+    z-index: 20;
+    inset: auto;
+    top: 0;
+    height: auto;
+    min-height: var(--bar-height);
+    margin: 0 0 2rem;
+    padding: 0.48rem 0.75rem 0.58rem;
+    transform: none;
+    opacity: 1;
+    pointer-events: auto;
+    transition: none;
+  }
+
+  :root[data-reading-preference="zen"] .reading-bar .reading-progress {
+    display: block;
+  }
+
   .reader-layout {
     display: block;
     width: 100%;

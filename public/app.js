@@ -336,17 +336,16 @@ function renderReader() {
   }
 }
 
-function renderReadingBar({ progress }) {
+function renderReadingBar() {
   const hasActiveDocument = Boolean(state.activePath && state.document);
   const openCount = currentReadingFiles().length;
-  const progressText = `${Math.round(progress)}%`;
   const title = hasActiveDocument ? state.document.title ?? displayName(state.activePath) ?? "Untitled document" : "No active document";
   const path = hasActiveDocument ? state.activePath : "";
   const identityTitle = path || title;
   const mobileRailLabel = state.mobileRailOpen ? "Close Reading rail" : "Open Reading rail";
 
   return `
-    <header class="reading-bar" style="--reading-progress: ${escapeAttr(progressText)}">
+    <header class="reading-bar">
       <div class="reading-doc-identity ${hasActiveDocument ? "" : "is-empty"}" title="${escapeAttr(identityTitle)}">
         <span class="reading-doc-name">${escapeHtml(title)}</span>
         ${path ? `<span class="reading-doc-path">${escapeHtml(path)}</span>` : ""}
@@ -2786,14 +2785,14 @@ function scheduleReadingStatusUpdate() {
 }
 
 function updateReadingStatus() {
-  const readingBar = document.querySelector(".reading-bar");
-  if (!readingBar) {
+  const shell = document.querySelector(".reader-shell");
+  if (!shell) {
     return;
   }
 
   const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
   const progressValue = Math.round((window.scrollY / maxScroll) * 100);
-  readingBar.style.setProperty("--reading-progress", `${progressValue}%`);
+  shell.style.setProperty("--reading-progress", `${progressValue}%`);
 }
 
 function currentSectionText() {

@@ -478,6 +478,47 @@ async function verifyBrowser() {
     assertEqual(idleZen.rootRailPinned, "false", "desktop Zen starts unpinned");
     assertEqual(idleZen.mobileRailOpen, "false", "desktop Zen starts without a mobile drawer state");
 
+    const idleLayout = await readZenChromeLayout(page);
+    assert(idleLayout.singleColumn, `idle Zen uses one reader column (${idleLayout.gridTemplateColumns})`);
+    assert(!idleLayout.barVisible, "idle Zen hides the reading bar");
+    assert(!idleLayout.railVisible, "idle Zen hides the Reading rail");
+    assert(!idleLayout.brandVisible, "idle Zen hides danmd brand chrome");
+    assertEqual(idleLayout.visibleCountSignals, 0, "idle Zen hides Reading and Related counts");
+    assertEqual(idleLayout.visibleDocSignals, 0, "idle Zen hides document icons");
+    assert(idleLayout.progressVisible, "idle Zen keeps a progress hairline");
+    assert(idleLayout.progressHeight <= 2, `progress hairline is at most 2 px (${idleLayout.progressHeight})`);
+    assert(idleLayout.leftSignalVisible, "idle Zen keeps a left-edge signal");
+    assert(idleLayout.leftSignalWidth <= 2, `left signal is at most 2 px wide (${idleLayout.leftSignalWidth})`);
+    assert(idleLayout.leftSignalHeight <= 40, `left signal is at most 40 px tall (${idleLayout.leftSignalHeight})`);
+    await page.screenshot({ path: "/tmp/danmd-deep-zen-desktop-idle.png", fullPage: false });
+
+    const baselineBody = { left: idleLayout.bodyLeft, width: idleLayout.bodyWidth, scrollY: idleLayout.scrollY };
+
+    await page.hover(".zen-top-intent");
+    await page.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "top");
+    await page.waitForFunction(() => document.querySelector(".reading-bar").getBoundingClientRect().top >= 0);
+    const topLayout = await readZenChromeLayout(page);
+    assert(topLayout.barVisible, "top intent reveals the reading bar");
+    assert(topLayout.barHeight <= 48, `Deep Zen top bar is at most 48 px (${topLayout.barHeight})`);
+    assert(!topLayout.railVisible, "top intent does not reveal the rail");
+    assertEqual(topLayout.bodyLeft, baselineBody.left, "top overlay does not move document content");
+    assertEqual(topLayout.bodyWidth, baselineBody.width, "top overlay does not resize document content");
+    assertEqual(topLayout.scrollY, baselineBody.scrollY, "top overlay preserves document scroll");
+    await page.screenshot({ path: "/tmp/danmd-deep-zen-desktop-top.png", fullPage: false });
+
+    await page.hover(".zen-left-intent");
+    await page.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "rail");
+    await page.waitForFunction(() => document.querySelector(".reading-rail").getBoundingClientRect().left >= 0);
+    await page.waitForFunction(() => document.querySelector(".reading-bar").getBoundingClientRect().bottom <= 0);
+    const railLayout = await readZenChromeLayout(page);
+    assert(railLayout.railVisible, "left intent reveals the Reading rail");
+    assert(railLayout.railWidth <= 296, `Deep Zen rail is at most 296 px (${railLayout.railWidth})`);
+    assert(!railLayout.barVisible, "left intent hides unpinned top chrome");
+    assertEqual(railLayout.bodyLeft, baselineBody.left, "rail overlay does not move document content");
+    assertEqual(railLayout.bodyWidth, baselineBody.width, "rail overlay does not resize document content");
+    assertEqual(railLayout.scrollY, baselineBody.scrollY, "rail overlay preserves document scroll");
+    await page.screenshot({ path: "/tmp/danmd-deep-zen-desktop-rail.png", fullPage: false });
+
     await page.dispatchEvent(".zen-top-intent", "pointerover");
     await page.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "top");
     assertEqual((await readZenChromeState(page)).exposure, "top", "top intent exposes only top chrome state");
@@ -497,7 +538,7 @@ async function verifyBrowser() {
     assertEqual((await readZenChromeState(page)).exposure, "rail", "chrome remains exposed during the 400 ms grace period");
     await page.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "idle");
 
-    await page.click(".zen-mode-button");
+    await clickZenMode(page);
     await assertReadingPreference(page, "standard");
 
     await openDocument(page, "CheckoutPanel.tsx");
@@ -692,7 +733,7 @@ async function verifyBrowser() {
     await assertReadingPreference(page, "zen");
     assertEqual(await page.title(), "Checkout Signal Architecture · danmd", "browser title restores after closing Focus");
     await expectText(page, ".markdown-body h1", "Checkout Signal Architecture");
-    await page.click(".zen-mode-button");
+    await clickZenMode(page);
     await assertReadingPreference(page, "standard");
 
     await openDocument(page, "decision-matrix.md");
@@ -821,7 +862,7 @@ async function verifyBrowser() {
     });
     assert(returnedToTable, "Esc returns near the focused table");
     await page.screenshot({ path: "/tmp/danmd-table-desktop.png", fullPage: false });
-    await page.click(".zen-mode-button");
+    await clickZenMode(page);
     await assertReadingPreference(page, "standard");
 
     await openDocument(page, "code-runbook.md");
@@ -1019,7 +1060,7 @@ async function verifyBrowser() {
       return rect.bottom > 0 && rect.top < window.innerHeight;
     });
     assert(returnedToCode, "Esc returns near the focused code block");
-    await page.click(".zen-mode-button");
+    await clickZenMode(page);
     await assertReadingPreference(page, "standard");
 
     await page.click("[data-focus-code='code-3']");
@@ -1627,8 +1668,27 @@ async function openSwitcher(page) {
   if (await page.locator(".document-switcher").count()) {
     return;
   }
+  await revealZenTopIfIdle(page);
   await page.click("[data-action='open-switcher']");
   await page.waitForSelector(".document-switcher");
+}
+
+async function clickZenMode(page) {
+  await revealZenTopIfIdle(page);
+  await page.click(".zen-mode-button");
+}
+
+async function revealZenTopIfIdle(page) {
+  const zenIdle = await page.evaluate(() =>
+    document.documentElement.dataset.readingPreference === "zen"
+      && !document.querySelector(".reading-bar")?.classList.contains("is-exposed"),
+  );
+  if (!zenIdle) {
+    return;
+  }
+  await page.hover(".zen-top-intent");
+  await page.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "top");
+  await page.waitForFunction(() => document.querySelector(".reading-bar").getBoundingClientRect().top >= 0);
 }
 
 async function closeSwitcher(page) {
@@ -1730,6 +1790,56 @@ async function readZenChromeState(page) {
       topIntentExpanded: topIntent?.getAttribute("aria-expanded") ?? "false",
       leftIntentExpanded: leftIntent?.getAttribute("aria-expanded") ?? "false",
       pinPressed: document.querySelector(".rail-pin-button")?.getAttribute("aria-pressed") ?? "false"
+    };
+  });
+}
+
+async function readZenChromeLayout(page) {
+  return page.evaluate(() => {
+    const visible = (element) => {
+      if (!element) return false;
+      const rect = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      return rect.width > 0
+        && rect.height > 0
+        && rect.right > 0
+        && rect.bottom > 0
+        && rect.left < window.innerWidth
+        && rect.top < window.innerHeight
+        && style.display !== "none"
+        && style.visibility !== "hidden"
+        && Number.parseFloat(style.opacity || "1") > 0;
+    };
+    const layout = document.querySelector(".reader-layout");
+    const bar = document.querySelector(".reading-bar");
+    const rail = document.querySelector(".reading-rail");
+    const body = document.querySelector(".markdown-body");
+    const progress = document.querySelector(".zen-progress-track");
+    const leftSignal = document.querySelector(".zen-left-signal");
+    const barRect = bar.getBoundingClientRect();
+    const railRect = rail.getBoundingClientRect();
+    const bodyRect = body.getBoundingClientRect();
+    const progressRect = progress.getBoundingClientRect();
+    const signalRect = leftSignal.getBoundingClientRect();
+    const columns = getComputedStyle(layout).gridTemplateColumns;
+    return {
+      gridTemplateColumns: columns,
+      singleColumn: columns.trim().split(/\s+/).length === 1,
+      barVisible: visible(bar),
+      railVisible: visible(rail),
+      brandVisible: visible(document.querySelector(".rail-brand")),
+      visibleCountSignals: [...document.querySelectorAll(".rail-count")].filter(visible).length,
+      visibleDocSignals: [...document.querySelectorAll(".rail-doc-icon")].filter(visible).length,
+      progressVisible: visible(progress),
+      progressHeight: progressRect.height,
+      leftSignalVisible: visible(leftSignal),
+      leftSignalWidth: signalRect.width,
+      leftSignalHeight: signalRect.height,
+      barHeight: barRect.height,
+      railWidth: railRect.width,
+      bodyLeft: Math.round(bodyRect.left),
+      bodyWidth: Math.round(bodyRect.width),
+      scrollY: Math.round(window.scrollY)
     };
   });
 }

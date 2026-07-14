@@ -513,6 +513,8 @@ button {
   min-height: var(--zen-bar-height);
   margin: 0;
   padding-block: 0;
+  background: var(--bar-surface-bg);
+  backdrop-filter: none;
   transform: translateY(calc(-100% - 2px));
   opacity: 0;
   pointer-events: none;

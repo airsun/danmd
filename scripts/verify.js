@@ -490,11 +490,13 @@ async function verifyBrowser() {
     assert(idleLayout.leftSignalVisible, "idle Zen keeps a left-edge signal");
     assert(idleLayout.leftSignalWidth <= 2, `left signal is at most 2 px wide (${idleLayout.leftSignalWidth})`);
     assert(idleLayout.leftSignalHeight <= 40, `left signal is at most 40 px tall (${idleLayout.leftSignalHeight})`);
-
     await page.emulateMedia({ reducedMotion: "reduce" });
     const reducedMotionTopBar = await page.evaluate(() => getComputedStyle(document.querySelector(".reading-bar")).transitionDuration);
     assertEqual(reducedMotionTopBar, "0s", "reduced-motion Zen reading bar transition is disabled");
     await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "idle");
+    const finalDesktopIdle = await readZenChromeLayout(page);
+    assert(!finalDesktopIdle.barVisible && !finalDesktopIdle.railVisible, "desktop idle screenshot is captured only after chrome is latent");
     await page.screenshot({ path: "/tmp/danmd-deep-zen-desktop-idle.png", fullPage: false });
 
     const baselineBody = { left: idleLayout.bodyLeft, width: idleLayout.bodyWidth, scrollY: idleLayout.scrollY };
@@ -509,6 +511,7 @@ async function verifyBrowser() {
     assertEqual(topLayout.bodyLeft, baselineBody.left, "top overlay does not move document content");
     assertEqual(topLayout.bodyWidth, baselineBody.width, "top overlay does not resize document content");
     assertEqual(topLayout.scrollY, baselineBody.scrollY, "top overlay preserves document scroll");
+    await waitForCompositorSettle(page);
     await page.screenshot({ path: "/tmp/danmd-deep-zen-desktop-top.png", fullPage: false });
 
     await page.hover(".zen-left-intent");
@@ -541,7 +544,25 @@ async function verifyBrowser() {
     });
     await page.waitForTimeout(240);
     assertEqual((await readZenChromeState(page)).exposure, "rail", "chrome remains exposed during the 400 ms grace period");
+    await page.dispatchEvent(".zen-left-intent", "pointerover");
+    await page.waitForTimeout(240);
+    assertEqual((await readZenChromeState(page)).exposure, "rail", "returning during the grace period cancels the pending rail collapse");
+    await page.evaluate(() => {
+      const intent = document.querySelector(".zen-left-intent");
+      const body = document.querySelector(".markdown-body");
+      intent.dispatchEvent(new PointerEvent("pointerout", { bubbles: true, relatedTarget: body }));
+    });
     await page.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "idle");
+
+    await page.dispatchEvent(".zen-left-intent", "pointerover");
+    await page.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "rail");
+    await page.click(".rail-related[data-doc-path='architecture.md']");
+    await waitForDocPath(page, "architecture.md");
+    await page.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "idle");
+    await assertReadingPreference(page, "zen");
+    await openDocument(page, "README.md");
+    await waitForDocPath(page, "README.md");
+    await closeReadingEntry(page, "architecture.md");
 
     await page.focus(".zen-mode-button");
     await page.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "top");
@@ -557,7 +578,17 @@ async function verifyBrowser() {
     await page.waitForFunction(() => document.querySelector(".reading-bar").getBoundingClientRect().top >= 0);
     const pinnedCoexistence = await readZenChromeLayout(page);
     assert(pinnedCoexistence.barVisible && pinnedCoexistence.railVisible, "pinned rail is the sole top/rail coexistence exception");
+    await waitForCompositorSettle(page);
     await page.screenshot({ path: "/tmp/danmd-deep-zen-desktop-pinned.png", fullPage: false });
+    await page.click(".rail-pin-button");
+    assertEqual((await readZenChromeState(page)).pinPressed, "false", "pin control returns the rail to transient behavior when deactivated");
+    await waitForCompositorSettle(page);
+    const unpinnedLayout = await readZenChromeLayout(page);
+    assert(unpinnedLayout.barVisible && !unpinnedLayout.railVisible, "unpin restores mutually exclusive top chrome");
+    await page.dispatchEvent(".zen-left-intent", "pointerover");
+    await page.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "rail");
+    await page.click(".rail-pin-button");
+    assertEqual((await readZenChromeState(page)).pinPressed, "true", "pin control can be reactivated for the Escape path");
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "idle");
     const afterPinnedEscape = await readZenChromeState(page);
@@ -1254,6 +1285,9 @@ async function verifyBrowser() {
     for (const duration of Object.values(reducedMotionState)) {
       assert(duration.split(",").every((value) => Number.parseFloat(value) === 0), `reduced motion removes Zen transitions (${duration})`);
     }
+    await mobile.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "idle");
+    const finalMobileIdle = await readMobileZenChrome(mobile);
+    assert(finalMobileIdle.pageFits && !finalMobileIdle.barVisible && !finalMobileIdle.railVisible, "mobile idle screenshot is captured only after chrome is latent and fitted");
     await mobile.screenshot({ path: "/tmp/danmd-deep-zen-mobile-idle.png", fullPage: false });
 
     await mobile.click(".zen-top-intent");
@@ -1262,7 +1296,9 @@ async function verifyBrowser() {
     assert(mobileBar.barVisible, "top target reveals the compact mobile bar");
     assert(mobileBar.toggleVisible, "revealed mobile bar exposes the Reading trigger");
     assert(!mobileBar.railVisible, "revealing the mobile bar does not open the drawer");
+    assert(mobileBar.pageFits, "revealed mobile bar keeps the page within the viewport");
     assertEqual(await mobile.locator(".reading-bar").evaluate((bar) => bar.hasAttribute("inert")), false, "mobile top exposure restores reading bar interaction");
+    await waitForCompositorSettle(mobile);
     await mobile.screenshot({ path: "/tmp/danmd-deep-zen-mobile-bar.png", fullPage: false });
 
     await mobile.click(".rendering-menu-button");
@@ -1297,6 +1333,8 @@ async function verifyBrowser() {
     assert(!mobileDrawer.railInert, "open mobile drawer is keyboard accessible");
     assertEqual(mobileDrawer.railAriaHidden, "false", "open mobile drawer enters the accessibility tree");
     assertEqual(mobileDrawer.activeElementClass, "rail-drawer-close", "drawer opening focuses the close control");
+    assert(mobileDrawer.pageFits, "open mobile drawer keeps the page within the viewport");
+    await waitForCompositorSettle(mobile);
     await mobile.screenshot({ path: "/tmp/danmd-deep-zen-mobile-drawer.png", fullPage: false });
 
     await mobile.reload({ waitUntil: "networkidle" });
@@ -1425,6 +1463,7 @@ async function verifyBrowser() {
     await mobile.close();
     await mobileContext.close();
     await desktopContext.close();
+    await captureDeepZenAuditScreenshots(browser, baseUrl);
     await verifyRelatedDocsWorkspace(browser, baseUrl, relatedFixture);
 
     results.push(["pass", "Browser reader, rendering mode, D2 deferred planning, Reading rail, Related Docs, theme preference, Soft Focus, source/copy, error fallback, and mobile fit"]);
@@ -1432,6 +1471,83 @@ async function verifyBrowser() {
     await browser.close();
     await server.close();
     await fs.promises.rm(relatedFixture.root, { recursive: true, force: true });
+  }
+}
+
+async function captureDeepZenAuditScreenshots(browser, baseUrl) {
+  const desktopContext = await browser.newContext({ viewport: { width: 1440, height: 940 }, colorScheme: "light" });
+  const desktop = await desktopContext.newPage();
+
+  try {
+    await desktop.goto(baseUrl, { waitUntil: "networkidle" });
+    await desktop.click(".zen-mode-button");
+    await desktop.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "idle");
+    const idle = await readZenChromeLayout(desktop);
+    assert(idle.singleColumn && !idle.barVisible && !idle.railVisible, "desktop idle audit capture has only the document column");
+    await desktop.screenshot({ path: "/tmp/danmd-deep-zen-desktop-idle.png", fullPage: false });
+
+    const baseline = { left: idle.bodyLeft, width: idle.bodyWidth, scrollY: idle.scrollY };
+    await desktop.hover(".zen-top-intent");
+    await desktop.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "top");
+    const top = await readZenChromeLayout(desktop);
+    assert(top.barVisible && !top.railVisible, "desktop top audit capture exposes only the reading bar");
+    assertEqual(top.bodyLeft, baseline.left, "desktop top audit capture preserves document position");
+    assertEqual(top.bodyWidth, baseline.width, "desktop top audit capture preserves document width");
+    assertEqual(top.scrollY, baseline.scrollY, "desktop top audit capture preserves document scroll");
+    assertEqual(await desktop.$eval(".reading-bar", (bar) => getComputedStyle(bar).backdropFilter), "none", "Zen reading bar disables backdrop filtering");
+    assert(await desktop.$eval(".reading-bar", (bar) => getComputedStyle(bar).backgroundColor !== "rgba(0, 0, 0, 0)"), "Zen reading bar has an opaque surface");
+    await waitForCompositorSettle(desktop);
+    await desktop.screenshot({ path: "/tmp/danmd-deep-zen-desktop-top.png", fullPage: false });
+
+    await desktop.hover(".zen-left-intent");
+    await desktop.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "rail");
+    const rail = await readZenChromeLayout(desktop);
+    assert(rail.railVisible && !rail.barVisible, "desktop rail audit capture exposes only the rail");
+    assertEqual(rail.bodyLeft, baseline.left, "desktop rail audit capture preserves document position");
+    assertEqual(rail.bodyWidth, baseline.width, "desktop rail audit capture preserves document width");
+    await desktop.screenshot({ path: "/tmp/danmd-deep-zen-desktop-rail.png", fullPage: false });
+
+    await desktop.click(".rail-pin-button");
+    await desktop.hover(".zen-top-intent");
+    await desktop.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "top");
+    const pinned = await readZenChromeLayout(desktop);
+    assert(pinned.barVisible && pinned.railVisible, "desktop pinned audit capture is the explicit coexistence case");
+    assertEqual(pinned.bodyLeft, baseline.left, "desktop pinned audit capture preserves document position");
+    assertEqual(pinned.bodyWidth, baseline.width, "desktop pinned audit capture preserves document width");
+    await waitForCompositorSettle(desktop);
+    await desktop.screenshot({ path: "/tmp/danmd-deep-zen-desktop-pinned.png", fullPage: false });
+  } finally {
+    await desktopContext.close();
+  }
+
+  const mobileContext = await browser.newContext({ viewport: { width: 390, height: 760 }, isMobile: true, colorScheme: "dark", reducedMotion: "reduce" });
+  const mobile = await mobileContext.newPage();
+
+  try {
+    await mobile.goto(baseUrl, { waitUntil: "networkidle" });
+    await mobile.click(".zen-mode-button");
+    await mobile.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "idle");
+    const idle = await readMobileZenChrome(mobile);
+    assert(idle.pageFits && !idle.barVisible && !idle.railVisible, "mobile idle audit capture is latent and fitted");
+    await mobile.screenshot({ path: "/tmp/danmd-deep-zen-mobile-idle.png", fullPage: false });
+
+    await mobile.click(".zen-top-intent");
+    await mobile.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "top");
+    const bar = await readMobileZenChrome(mobile);
+    assert(bar.pageFits && bar.barVisible && !bar.railVisible, "mobile bar audit capture is fitted without a drawer");
+    assertEqual(await mobile.$eval(".reading-bar", (element) => getComputedStyle(element).backdropFilter), "none", "mobile Zen reading bar disables backdrop filtering");
+    await waitForCompositorSettle(mobile);
+    await mobile.screenshot({ path: "/tmp/danmd-deep-zen-mobile-bar.png", fullPage: false });
+
+    await mobile.click(".mobile-rail-button");
+    await mobile.waitForFunction(() => document.documentElement.dataset.mobileRailOpen === "true");
+    const drawer = await readMobileZenChrome(mobile);
+    assert(drawer.pageFits && drawer.railVisible && drawer.backdropVisible, "mobile drawer audit capture is fitted with a visible backdrop");
+    assertEqual(drawer.activeElementClass, "rail-drawer-close", "mobile drawer audit capture exposes its close path");
+    await waitForCompositorSettle(mobile);
+    await mobile.screenshot({ path: "/tmp/danmd-deep-zen-mobile-drawer.png", fullPage: false });
+  } finally {
+    await mobileContext.close();
   }
 }
 
@@ -1925,6 +2041,16 @@ async function assertReadingPreference(page, expected) {
   await page.waitForFunction((preference) =>
     document.documentElement.dataset.readingPreference === preference,
   expected);
+}
+
+async function waitForCompositorSettle(page) {
+  await page.evaluate(async () => {
+    const chrome = document.querySelectorAll(".reading-bar, .reading-rail");
+    await Promise.all([...chrome].flatMap((element) =>
+      element.getAnimations().map((animation) => animation.finished.catch(() => {}))
+    ));
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
 }
 
 async function readZenChromeState(page) {

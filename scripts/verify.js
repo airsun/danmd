@@ -490,6 +490,11 @@ async function verifyBrowser() {
     assert(idleLayout.leftSignalVisible, "idle Zen keeps a left-edge signal");
     assert(idleLayout.leftSignalWidth <= 2, `left signal is at most 2 px wide (${idleLayout.leftSignalWidth})`);
     assert(idleLayout.leftSignalHeight <= 40, `left signal is at most 40 px tall (${idleLayout.leftSignalHeight})`);
+
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const reducedMotionTopBar = await page.evaluate(() => getComputedStyle(document.querySelector(".reading-bar")).transitionDuration);
+    assertEqual(reducedMotionTopBar, "0s", "reduced-motion Zen reading bar transition is disabled");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.screenshot({ path: "/tmp/danmd-deep-zen-desktop-idle.png", fullPage: false });
 
     const baselineBody = { left: idleLayout.bodyLeft, width: idleLayout.bodyWidth, scrollY: idleLayout.scrollY };

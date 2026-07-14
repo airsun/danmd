@@ -291,6 +291,7 @@ function renderEmpty() {
     </div>
   `;
   syncZenChromePresentation();
+  resumeMobileZenChromeCollapseAfterRender();
 }
 
 function renderEmptyWorkspace() {
@@ -312,6 +313,7 @@ function renderEmptyWorkspace() {
     </div>
   `;
   syncZenChromePresentation();
+  resumeMobileZenChromeCollapseAfterRender();
 }
 
 function renderReader() {
@@ -337,6 +339,7 @@ function renderReader() {
     </div>
   `;
   syncZenChromePresentation();
+  resumeMobileZenChromeCollapseAfterRender();
 
   if (kind === "source") {
     state.diagrams = new Map();
@@ -1607,6 +1610,14 @@ function scheduleMobileZenChromeCollapse() {
     }
     setZenChromeExposure("idle");
   }, MOBILE_ZEN_CHROME_COLLAPSE_DELAY_MS);
+}
+
+function resumeMobileZenChromeCollapseAfterRender() {
+  const bar = document.querySelector(".reading-bar");
+  const menuOpen = state.themeMenuOpen || state.renderingMenuOpen || state.switcherOpen;
+  if (state.zenChromeExposure === "top" && !menuOpen && !bar?.matches(":focus-within")) {
+    scheduleMobileZenChromeCollapse();
+  }
 }
 
 function openMobileRail() {

@@ -1185,6 +1185,30 @@ async function verifyBrowser() {
     assert(!mobileBar.railVisible, "revealing the mobile bar does not open the drawer");
     await mobile.screenshot({ path: "/tmp/danmd-deep-zen-mobile-bar.png", fullPage: false });
 
+    await mobile.click(".rendering-menu-button");
+    await mobile.waitForSelector(".rendering-option[data-rendering-preference='standard']");
+    await mobile.waitForTimeout(2100);
+    assertEqual((await readMobileZenChrome(mobile)).exposure, "top", "an open mobile bar menu keeps the bar exposed");
+    await mobile.click(".rendering-menu-button");
+    await mobile.waitForTimeout(2100);
+    assertEqual((await readMobileZenChrome(mobile)).exposure, "idle", "a completed mobile bar menu returns idle after its open-state timer completes");
+
+    await mobile.click(".zen-top-intent");
+    await mobile.click(".rendering-menu-button");
+    await mobile.waitForSelector(".rendering-option[data-rendering-preference='standard']");
+    await mobile.click(".rendering-menu-button");
+    await mobile.waitForTimeout(2100);
+    assertEqual((await readMobileZenChrome(mobile)).exposure, "idle", "a completed mobile bar menu action returns idle after 2 seconds without blur");
+
+    await mobile.click(".zen-top-intent");
+    await mobile.locator(".open-docs-button").focus();
+    await mobile.waitForTimeout(2100);
+    assertEqual((await readMobileZenChrome(mobile)).exposure, "top", "keyboard focus in the mobile bar keeps it exposed");
+    await mobile.click(".markdown-body p");
+    await mobile.waitForTimeout(2100);
+    assertEqual((await readMobileZenChrome(mobile)).exposure, "idle", "mobile bar returns idle after keyboard focus leaves");
+
+    await mobile.click(".zen-top-intent");
     await mobile.click(".mobile-rail-button");
     await mobile.waitForFunction(() => document.documentElement.dataset.mobileRailOpen === "true");
     const mobileDrawer = await readMobileZenChrome(mobile);

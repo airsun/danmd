@@ -543,6 +543,76 @@ async function verifyBrowser() {
     assertEqual((await readZenChromeState(page)).exposure, "rail", "chrome remains exposed during the 400 ms grace period");
     await page.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "idle");
 
+    await page.focus(".zen-mode-button");
+    await page.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "top");
+    await page.waitForFunction(() => document.querySelector(".reading-bar").getBoundingClientRect().top >= 0);
+    assert((await readZenChromeLayout(page)).barVisible, "keyboard focus reveals top chrome before use");
+
+    await page.dispatchEvent(".zen-left-intent", "pointerover");
+    await page.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "rail");
+    await page.waitForFunction(() => document.querySelector(".reading-rail").getBoundingClientRect().left >= 0);
+    await page.click(".rail-pin-button");
+    assertEqual((await readZenChromeState(page)).pinPressed, "true", "pin state is exposed accessibly");
+    await page.dispatchEvent(".zen-top-intent", "pointerover");
+    await page.waitForFunction(() => document.querySelector(".reading-bar").getBoundingClientRect().top >= 0);
+    const pinnedCoexistence = await readZenChromeLayout(page);
+    assert(pinnedCoexistence.barVisible && pinnedCoexistence.railVisible, "pinned rail is the sole top/rail coexistence exception");
+    await page.screenshot({ path: "/tmp/danmd-deep-zen-desktop-pinned.png", fullPage: false });
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "idle");
+    const afterPinnedEscape = await readZenChromeState(page);
+    assertEqual(afterPinnedEscape.pinPressed, "false", "Escape unpins the rail before exiting Zen");
+    await assertReadingPreference(page, "zen");
+    assertEqual(await page.evaluate(() => document.activeElement?.classList.contains("reader")), true, "Escape returns focus to the reader");
+
+    await page.dispatchEvent(".zen-top-intent", "pointerover");
+    await page.click("[data-focus-diagram='diagram-0']");
+    await page.waitForSelector(".focus-layer");
+    assertEqual((await readZenChromeState(page)).exposure, "idle", "object Focus returns unpinned chrome to idle");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector(".focus-layer", { state: "detached" });
+
+    await page.dispatchEvent(".zen-left-intent", "pointerover");
+    await page.waitForFunction(() => document.querySelector(".reading-rail").getBoundingClientRect().left >= 0);
+    await page.click(".rail-pin-button");
+    await page.click("[data-focus-diagram='diagram-0']");
+    await page.waitForSelector(".focus-layer");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector(".focus-layer", { state: "detached" });
+    assertEqual((await readZenChromeState(page)).pinPressed, "true", "object Focus preserves an explicit rail pin");
+    await page.keyboard.press("Escape");
+
+    await page.dispatchEvent(".zen-top-intent", "pointerover");
+    await page.setViewportSize({ width: 390, height: 760 });
+    await page.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "idle");
+    const mobileAfterResize = await readZenChromeState(page);
+    assertEqual(mobileAfterResize.pinPressed, "false", "crossing the mobile breakpoint clears incompatible pin state");
+    assertEqual(mobileAfterResize.mobileRailOpen, "false", "crossing the breakpoint closes transient drawer state");
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    await openDocument(page, "README.md");
+    await waitForDocPath(page, "README.md");
+    await page.dispatchEvent(".zen-left-intent", "pointerover");
+    await page.waitForFunction(() => document.querySelector(".reading-rail").getBoundingClientRect().left >= 0);
+    await page.click(".rail-pin-button");
+    await page.reload({ waitUntil: "networkidle" });
+    await waitForDocPath(page, "README.md");
+    await assertReadingPreference(page, "zen");
+    const reloadedDeepZen = await readZenChromeState(page);
+    assertEqual(reloadedDeepZen.exposure, "idle", "reload restores Zen into idle exposure");
+    assertEqual(reloadedDeepZen.pinPressed, "false", "reload does not persist rail pinning");
+    assertEqual(reloadedDeepZen.mobileRailOpen, "false", "reload does not persist drawer state");
+
+    await page.dispatchEvent(".zen-left-intent", "pointerover");
+    await page.hover(".markdown-body");
+    await page.waitForTimeout(120);
+    await page.dispatchEvent(".zen-top-intent", "pointerover");
+    await page.waitForFunction(() => document.querySelector(".reading-bar").getBoundingClientRect().top >= 0);
+    await page.click(".theme-menu-button");
+    await page.waitForTimeout(450);
+    assertEqual(await page.getAttribute(".theme-menu-button", "aria-expanded"), "true", "rerender cancels stale rail collapse without closing the active top menu");
+    assertEqual((await readZenChromeState(page)).exposure, "top", "stale rail timer cannot overwrite newer top exposure");
+
     await clickZenMode(page);
     await assertReadingPreference(page, "standard");
 
@@ -1175,6 +1245,15 @@ async function verifyBrowser() {
     assert(!mobileIdle.leftSignalVisible, "mobile idle Zen omits the desktop left signal");
     assert(mobileIdle.railInert, "mobile idle Zen drawer is removed from keyboard navigation");
     assertEqual(mobileIdle.railAriaHidden, "true", "mobile idle Zen drawer is hidden from assistive technology");
+    assertEqual(await mobile.locator(".reading-bar").evaluate((bar) => bar.hasAttribute("inert")), true, "mobile idle Zen reading bar is inert");
+    const reducedMotionState = await mobile.evaluate(() => ({
+      barDuration: getComputedStyle(document.querySelector(".reading-bar")).transitionDuration,
+      railDuration: getComputedStyle(document.querySelector(".reading-rail")).transitionDuration,
+      intentDuration: getComputedStyle(document.querySelector(".zen-progress-fill")).transitionDuration
+    }));
+    for (const duration of Object.values(reducedMotionState)) {
+      assert(duration.split(",").every((value) => Number.parseFloat(value) === 0), `reduced motion removes Zen transitions (${duration})`);
+    }
     await mobile.screenshot({ path: "/tmp/danmd-deep-zen-mobile-idle.png", fullPage: false });
 
     await mobile.click(".zen-top-intent");
@@ -1183,6 +1262,7 @@ async function verifyBrowser() {
     assert(mobileBar.barVisible, "top target reveals the compact mobile bar");
     assert(mobileBar.toggleVisible, "revealed mobile bar exposes the Reading trigger");
     assert(!mobileBar.railVisible, "revealing the mobile bar does not open the drawer");
+    assertEqual(await mobile.locator(".reading-bar").evaluate((bar) => bar.hasAttribute("inert")), false, "mobile top exposure restores reading bar interaction");
     await mobile.screenshot({ path: "/tmp/danmd-deep-zen-mobile-bar.png", fullPage: false });
 
     await mobile.click(".rendering-menu-button");
@@ -1219,6 +1299,16 @@ async function verifyBrowser() {
     assertEqual(mobileDrawer.activeElementClass, "rail-drawer-close", "drawer opening focuses the close control");
     await mobile.screenshot({ path: "/tmp/danmd-deep-zen-mobile-drawer.png", fullPage: false });
 
+    await mobile.reload({ waitUntil: "networkidle" });
+    await waitForDocPath(mobile, "README.md");
+    await assertReadingPreference(mobile, "zen");
+    const mobileReloadedZen = await readZenChromeState(mobile);
+    assertEqual(mobileReloadedZen.exposure, "idle", "mobile reload clears transient exposure state");
+    assertEqual(mobileReloadedZen.pinPressed, "false", "mobile reload clears transient pin state");
+    assertEqual(mobileReloadedZen.mobileRailOpen, "false", "mobile reload clears transient drawer state");
+
+    await mobile.click(".zen-top-intent");
+    await mobile.click(".mobile-rail-button");
     await mobile.keyboard.press("Enter");
     await mobile.waitForFunction(() => document.documentElement.dataset.mobileRailOpen === "false");
     assertEqual((await readMobileZenChrome(mobile)).activeElementClass, "mobile-rail-button", "drawer close restores its Reading trigger");

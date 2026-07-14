@@ -2041,10 +2041,9 @@ button {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :root[data-reading-preference="zen"] .reading-rail,
   :root[data-reading-preference="zen"] .reading-bar,
-  :root[data-reading-preference="zen"] .reader-pref-button,
-  :root[data-reading-preference="zen"] .open-docs-button {
-    transition: none;
+  :root[data-reading-preference="zen"] .reading-rail,
+  :root[data-reading-preference="zen"] .zen-progress-fill {
+    transition-duration: 0ms;
   }
 }

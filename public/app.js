@@ -274,6 +274,8 @@ function handleDocumentLoadFailure(filePath, error) {
 }
 
 function renderEmpty() {
+  cancelZenChromeCollapse();
+  cancelMobileZenChromeCollapse();
   cancelEnhancementWork("idle");
   updateBrowserTitle();
   app.innerHTML = `
@@ -295,6 +297,8 @@ function renderEmpty() {
 }
 
 function renderEmptyWorkspace() {
+  cancelZenChromeCollapse();
+  cancelMobileZenChromeCollapse();
   cancelEnhancementWork("idle");
   updateBrowserTitle();
   app.innerHTML = `
@@ -317,6 +321,8 @@ function renderEmptyWorkspace() {
 }
 
 function renderReader() {
+  cancelZenChromeCollapse();
+  cancelMobileZenChromeCollapse();
   const kind = state.document?.kind ?? "markdown";
   const content = kind === "source"
     ? renderSourceDocument(state.document)
@@ -1582,8 +1588,28 @@ function watchReadingViewport() {
   if (!mobileReadingQuery || watchReadingViewport.initialized) {
     return;
   }
-  mobileReadingQuery.addEventListener("change", resetZenChromeState);
+  mobileReadingQuery.addEventListener("change", handleReadingViewportChange);
   watchReadingViewport.initialized = true;
+}
+
+function handleReadingViewportChange() {
+  resetZenChromeState();
+  renderReaderOrEmpty();
+  restoreScrollSoon();
+}
+
+function prepareZenForFocus() {
+  cancelZenChromeCollapse();
+  cancelMobileZenChromeCollapse();
+  state.mobileRailOpen = false;
+  if (state.readingPreference === "zen" && !state.railPinned) {
+    state.zenChromeExposure = "idle";
+  }
+  syncZenChromePresentation();
+}
+
+function focusReader() {
+  document.querySelector(".reader")?.focus({ preventScroll: true });
 }
 
 function openMobileZenBar() {
@@ -1995,14 +2021,14 @@ function handleKeyDown(event) {
       state.zenPointerSurface = null;
       state.railPinned = false;
       setZenChromeExposure("idle");
-      document.querySelector(".reader")?.focus({ preventScroll: true });
+      focusReader();
       event.preventDefault();
       return;
     }
     if (state.readingPreference === "zen" && state.zenChromeExposure !== "idle") {
       state.zenPointerSurface = null;
       setZenChromeExposure("idle");
-      document.querySelector(".reader")?.focus({ preventScroll: true });
+      focusReader();
       event.preventDefault();
       return;
     }
@@ -2036,6 +2062,7 @@ function openDiagramFocus(diagramId) {
   }
 
   state.savedScrollBeforeFocus = window.scrollY;
+  prepareZenForFocus();
   state.focus = {
     kind: "diagram",
     diagramId,
@@ -2066,6 +2093,7 @@ function openTableFocus(tableId) {
   const tableSource = table.source || tableElementToMarkdown(renderedTable);
 
   state.savedScrollBeforeFocus = window.scrollY;
+  prepareZenForFocus();
   state.focus = {
     kind: "table",
     tableId,
@@ -2090,6 +2118,7 @@ function openCodeFocus(codeId) {
 
   const sourceFigure = document.querySelector(`[data-code-id="${codeId}"]`);
   state.savedScrollBeforeFocus = window.scrollY;
+  prepareZenForFocus();
   state.focus = {
     kind: "code",
     codeId,

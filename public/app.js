@@ -2854,6 +2854,7 @@ function splitCodeLines(source) {
 function closeFocus() {
   const focus = state.focus;
   const returnY = state.savedScrollBeforeFocus;
+  const readingPreference = state.readingPreference;
   state.focus = null;
   focusRoot.innerHTML = "";
   updateBrowserTitle();
@@ -2863,10 +2864,10 @@ function closeFocus() {
       : focus?.kind === "code"
         ? document.querySelector(`#figure-${focus.codeId}`)
       : null;
-    if (sourceFigure) {
-      sourceFigure.scrollIntoView({ block: "center" });
-    } else {
+    if (readingPreference === "zen" || !sourceFigure) {
       window.scrollTo(0, returnY);
+    } else {
+      sourceFigure.scrollIntoView({ block: "center" });
     }
     updateReadingStatus();
   });

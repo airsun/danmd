@@ -1444,20 +1444,58 @@ async function verifyBrowser() {
     await architectureRequestStarted;
     await mobile.setViewportSize({ width: 1440, height: 900 });
     await mobile.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "idle");
+    const desktopDuringDelayedMobileDrawerSelection = await readZenChromeState(mobile);
+    assertEqual(desktopDuringDelayedMobileDrawerSelection.exposure, "idle", "desktop breakpoint keeps a delayed mobile drawer selection idle before a viewport return");
+    assertEqual(desktopDuringDelayedMobileDrawerSelection.pinPressed, "false", "desktop breakpoint keeps a delayed mobile drawer selection unpinned before a viewport return");
+    assertEqual(desktopDuringDelayedMobileDrawerSelection.mobileRailOpen, "false", "desktop breakpoint keeps a delayed mobile drawer selection drawer-closed before a viewport return");
+    await mobile.setViewportSize({ width: 390, height: 760 });
+    await mobile.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "idle");
     releaseArchitectureResponse();
     await waitForDocPath(mobile, "architecture.md");
     await mobile.unroute("**/api/file?path=architecture.md");
     await assertReadingPreference(mobile, "zen");
-    const desktopAfterMobileDrawerSelection = await readZenChromeState(mobile);
-    assertEqual(desktopAfterMobileDrawerSelection.exposure, "idle", "desktop breakpoint keeps a delayed mobile drawer selection idle");
-    assertEqual(desktopAfterMobileDrawerSelection.pinPressed, "false", "desktop breakpoint keeps a delayed mobile drawer selection unpinned");
-    assertEqual(desktopAfterMobileDrawerSelection.mobileRailOpen, "false", "desktop breakpoint keeps a delayed mobile drawer selection drawer-closed");
+    const mobileAfterViewportRoundTrip = await readZenChromeState(mobile);
+    assertEqual(mobileAfterViewportRoundTrip.exposure, "idle", "mobile viewport return keeps a delayed mobile drawer selection idle");
+    assertEqual(mobileAfterViewportRoundTrip.pinPressed, "false", "mobile viewport return keeps a delayed mobile drawer selection unpinned");
+    assertEqual(mobileAfterViewportRoundTrip.mobileRailOpen, "false", "mobile viewport return keeps a delayed mobile drawer selection drawer-closed");
     await mobile.waitForTimeout(2100);
-    assertEqual((await readZenChromeState(mobile)).exposure, "idle", "delayed mobile drawer selection cannot restore desktop top exposure later");
+    assertEqual((await readZenChromeState(mobile)).exposure, "idle", "delayed mobile drawer selection cannot restore top exposure after a viewport round trip");
     await closeReadingEntry(mobile, "architecture.md");
     await waitForDocPath(mobile, "README.md");
-    await mobile.setViewportSize({ width: 390, height: 760 });
+
+    let releaseZenModeResponse;
+    const zenModeResponseDelayed = new Promise((resolve) => {
+      releaseZenModeResponse = resolve;
+    });
+    let zenModeRequestSeen;
+    const zenModeRequestStarted = new Promise((resolve) => {
+      zenModeRequestSeen = resolve;
+    });
+    await mobile.route("**/api/file?path=architecture.md", async (route) => {
+      zenModeRequestSeen();
+      await zenModeResponseDelayed;
+      await route.continue();
+    });
+    await mobile.click(".zen-top-intent");
+    await mobile.click(".mobile-rail-button");
+    await mobile.click(".rail-related[data-doc-path='architecture.md']");
+    await zenModeRequestStarted;
+    await mobile.keyboard.press("z");
+    await assertReadingPreference(mobile, "standard");
+    await mobile.keyboard.press("z");
+    await assertReadingPreference(mobile, "zen");
     await mobile.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "idle");
+    releaseZenModeResponse();
+    await waitForDocPath(mobile, "architecture.md");
+    await mobile.unroute("**/api/file?path=architecture.md");
+    const zenModeAfterDelayedMobileDrawerSelection = await readZenChromeState(mobile);
+    assertEqual(zenModeAfterDelayedMobileDrawerSelection.exposure, "idle", "Zen mode round trip keeps a delayed mobile drawer selection idle");
+    assertEqual(zenModeAfterDelayedMobileDrawerSelection.pinPressed, "false", "Zen mode round trip keeps a delayed mobile drawer selection unpinned");
+    assertEqual(zenModeAfterDelayedMobileDrawerSelection.mobileRailOpen, "false", "Zen mode round trip keeps a delayed mobile drawer selection drawer-closed");
+    await mobile.waitForTimeout(2100);
+    assertEqual((await readZenChromeState(mobile)).exposure, "idle", "Zen mode round trip cannot restore mobile top exposure later");
+    await closeReadingEntry(mobile, "architecture.md");
+    await waitForDocPath(mobile, "README.md");
 
     await mobile.waitForSelector(".mermaid-figure svg", { timeout: 10000 });
     await mobile.click("[data-focus-diagram='diagram-0']");

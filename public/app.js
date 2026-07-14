@@ -49,6 +49,7 @@ const state = {
   zenPointerSurface: null,
   railPinned: false,
   mobileRailOpen: false,
+  mobileDrawerSessionGeneration: 0,
   resolvedTheme: "light",
   renderRun: 0,
   loadRun: 0,
@@ -204,9 +205,11 @@ function normalizeReadingList(readingList, activePath) {
 }
 
 async function loadDocument(filePath, options = {}) {
-  const returnToMobileBar = state.readingPreference === "zen"
+  const mobileDrawerSession = state.readingPreference === "zen"
     && isMobileReadingViewport()
-    && state.mobileRailOpen;
+    && state.mobileRailOpen
+    ? state.mobileDrawerSessionGeneration
+    : null;
   const loadRun = ++state.loadRun;
   saveScrollPosition();
 
@@ -224,9 +227,11 @@ async function loadDocument(filePath, options = {}) {
     return;
   }
 
-  const restoreMobileBar = returnToMobileBar
+  const restoreMobileBar = mobileDrawerSession !== null
+    && mobileDrawerSession === state.mobileDrawerSessionGeneration
     && state.readingPreference === "zen"
-    && isMobileReadingViewport();
+    && isMobileReadingViewport()
+    && state.mobileRailOpen;
   state.activePath = filePath;
   state.document = documentPayload;
   state.readingList = normalizeReadingList(state.readingList, filePath);
@@ -1533,6 +1538,7 @@ function cancelMobileZenChromeCollapse() {
 }
 
 function resetZenChromeState({ clearPin = true } = {}) {
+  state.mobileDrawerSessionGeneration += 1;
   cancelZenChromeCollapse();
   cancelMobileZenChromeCollapse();
   state.zenChromeExposure = "idle";
@@ -1651,6 +1657,7 @@ function resumeMobileZenChromeCollapseAfterRender() {
 
 function openMobileRail() {
   cancelMobileZenChromeCollapse();
+  state.mobileDrawerSessionGeneration += 1;
   state.railPinned = false;
   state.mobileRailOpen = true;
   state.zenChromeExposure = "top";

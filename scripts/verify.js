@@ -1426,13 +1426,38 @@ async function verifyBrowser() {
     await mobile.waitForFunction(() => document.documentElement.dataset.mobileRailOpen === "false");
     await assertReadingPreference(mobile, "zen");
 
+    let releaseArchitectureResponse;
+    const architectureResponseDelayed = new Promise((resolve) => {
+      releaseArchitectureResponse = resolve;
+    });
+    let architectureRequestSeen;
+    const architectureRequestStarted = new Promise((resolve) => {
+      architectureRequestSeen = resolve;
+    });
+    await mobile.route("**/api/file?path=architecture.md", async (route) => {
+      architectureRequestSeen();
+      await architectureResponseDelayed;
+      await route.continue();
+    });
     await mobile.click(".mobile-rail-button");
     await mobile.click(".rail-related[data-doc-path='architecture.md']");
+    await architectureRequestStarted;
+    await mobile.setViewportSize({ width: 1440, height: 900 });
+    await mobile.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "idle");
+    releaseArchitectureResponse();
     await waitForDocPath(mobile, "architecture.md");
+    await mobile.unroute("**/api/file?path=architecture.md");
     await assertReadingPreference(mobile, "zen");
-    assertEqual(await mobile.evaluate(() => document.documentElement.dataset.mobileRailOpen), "false", "document selection closes the mobile drawer");
+    const desktopAfterMobileDrawerSelection = await readZenChromeState(mobile);
+    assertEqual(desktopAfterMobileDrawerSelection.exposure, "idle", "desktop breakpoint keeps a delayed mobile drawer selection idle");
+    assertEqual(desktopAfterMobileDrawerSelection.pinPressed, "false", "desktop breakpoint keeps a delayed mobile drawer selection unpinned");
+    assertEqual(desktopAfterMobileDrawerSelection.mobileRailOpen, "false", "desktop breakpoint keeps a delayed mobile drawer selection drawer-closed");
+    await mobile.waitForTimeout(2100);
+    assertEqual((await readZenChromeState(mobile)).exposure, "idle", "delayed mobile drawer selection cannot restore desktop top exposure later");
     await closeReadingEntry(mobile, "architecture.md");
     await waitForDocPath(mobile, "README.md");
+    await mobile.setViewportSize({ width: 390, height: 760 });
+    await mobile.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "idle");
 
     await mobile.waitForSelector(".mermaid-figure svg", { timeout: 10000 });
     await mobile.click("[data-focus-diagram='diagram-0']");

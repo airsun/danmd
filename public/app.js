@@ -224,11 +224,14 @@ async function loadDocument(filePath, options = {}) {
     return;
   }
 
+  const restoreMobileBar = returnToMobileBar
+    && state.readingPreference === "zen"
+    && isMobileReadingViewport();
   state.activePath = filePath;
   state.document = documentPayload;
   state.readingList = normalizeReadingList(state.readingList, filePath);
   resetZenChromeState();
-  if (returnToMobileBar) {
+  if (restoreMobileBar) {
     state.zenChromeExposure = "top";
     state.mobileRailOpen = false;
   }
@@ -239,7 +242,7 @@ async function loadDocument(filePath, options = {}) {
   cancelEnhancementWork("idle");
   persistState();
   renderReader();
-  if (returnToMobileBar) {
+  if (restoreMobileBar) {
     scheduleMobileZenChromeCollapse();
     requestAnimationFrame(() => {
       document.querySelector(".mobile-rail-button")?.focus({ preventScroll: true });
@@ -284,7 +287,7 @@ function renderEmpty() {
       <div class="reader-layout">
         ${renderReadingRail()}
         <main class="reader">
-          ${renderReadingBar({ progress: 0 })}
+          ${renderReadingBar()}
           ${renderLoadNotice()}
           <div class="empty-state">No readable documents found.</div>
         </main>
@@ -307,7 +310,7 @@ function renderEmptyWorkspace() {
       <div class="reader-layout">
         ${renderReadingRail()}
         <main class="reader">
-          ${renderReadingBar({ progress: 0 })}
+          ${renderReadingBar()}
           ${renderLoadNotice()}
           <div class="empty-state">No document in Reading.</div>
         </main>
@@ -335,7 +338,7 @@ function renderReader() {
       <div class="reader-layout">
         ${renderReadingRail()}
         <main class="reader" tabindex="-1">
-          ${renderReadingBar({ progress: 0 })}
+          ${renderReadingBar()}
           ${renderLoadNotice()}
           ${content}
         </main>

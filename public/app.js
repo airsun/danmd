@@ -11,6 +11,7 @@ const READABLE_MIN_SCALE = 0.9;
 const THEME_PREFERENCES = new Set(["system", "light", "dark"]);
 const RENDERING_PREFERENCES = new Set(["standard", "deluxe"]);
 const READING_PREFERENCES = new Set(["standard", "zen"]);
+const DROPPED_MARKDOWN_EXTENSIONS = new Set([".md", ".markdown", ".mdown", ".mkd"]);
 const ENHANCEMENT_STATES = new Set(["idle", "planning", "enhancing", "partial", "complete", "failed"]);
 const CODE_LANGUAGES = [
   ["bash", "/vendor/highlight/es/languages/bash.min.js", ["sh", "shell", "zsh"]],
@@ -32,13 +33,14 @@ const state = {
   contextSignature: "",
   contextPollTimer: 0,
   files: [],
+  transientDocuments: new Map(),
+  transientDocumentCounter: 0,
   activePath: null,
   document: null,
   diagrams: new Map(),
   tables: new Map(),
   codes: new Map(),
   readingList: [],
-  switcherOpen: false,
   themeMenuOpen: false,
   renderingMenuOpen: false,
   storageKey: "danmd:v1",
@@ -60,12 +62,15 @@ const state = {
   savedScrollBeforeFocus: 0,
   focus: null,
   loadError: null,
+  dropError: null,
+  dropRun: 0,
   scrollFrame: 0
 };
 let copyFeedbackTimer = 0;
 let sourceCopyFeedbackTimer = 0;
 let zenChromeCollapseTimer = 0;
 let mobileZenChromeCollapseTimer = 0;
+let dropFeedbackTimer = 0;
 const inlineCodeCopyTimers = new Map();
 let hljs = null;
 
@@ -81,6 +86,10 @@ window.addEventListener("pointerout", handleZenPointerOut);
 window.addEventListener("focusin", handleZenFocusIn);
 window.addEventListener("focusout", handleZenFocusOut);
 window.addEventListener("message", handleMessage);
+window.addEventListener("dragenter", handleFileDragEnter);
+window.addEventListener("dragover", handleFileDragOver);
+window.addEventListener("dragleave", handleFileDragLeave);
+window.addEventListener("drop", handleFileDrop);
 
 async function boot() {
   try {
@@ -215,7 +224,8 @@ async function loadDocument(filePath, options = {}) {
 
   let documentPayload;
   try {
-    documentPayload = await fetchJson(`/api/file?path=${encodeURIComponent(filePath)}`);
+    documentPayload = state.transientDocuments.get(filePath)
+      ?? await fetchJson(`/api/file?path=${encodeURIComponent(filePath)}`);
   } catch (error) {
     if (loadRun === state.loadRun) {
       handleDocumentLoadFailure(filePath, error);
@@ -240,7 +250,6 @@ async function loadDocument(filePath, options = {}) {
     state.zenChromeExposure = "top";
     state.mobileRailOpen = false;
   }
-  state.switcherOpen = false;
   state.themeMenuOpen = false;
   state.renderingMenuOpen = false;
   state.loadError = null;
@@ -272,7 +281,6 @@ function handleDocumentLoadFailure(filePath, error) {
     }
   }
 
-  state.switcherOpen = false;
   state.themeMenuOpen = false;
   state.renderingMenuOpen = false;
   state.loadError = `Could not open ${filePath}: ${error.message}`;
@@ -321,7 +329,6 @@ function renderEmptyWorkspace() {
         </main>
       </div>
       ${renderRailBackdrop()}
-      ${state.switcherOpen ? renderSwitcher() : ""}
     </div>
   `;
   syncZenChromePresentation();
@@ -349,7 +356,6 @@ function renderReader() {
         </main>
       </div>
       ${renderRailBackdrop()}
-      ${state.switcherOpen ? renderSwitcher() : ""}
     </div>
   `;
   syncZenChromePresentation();
@@ -368,7 +374,6 @@ function renderReader() {
 
 function renderReadingBar() {
   const hasActiveDocument = Boolean(state.activePath && state.document);
-  const openCount = currentReadingFiles().length;
   const title = hasActiveDocument ? state.document.title ?? displayName(state.activePath) ?? "Untitled document" : "No active document";
   const path = hasActiveDocument ? state.activePath : "";
   const identityTitle = path || title;
@@ -383,11 +388,6 @@ function renderReadingBar() {
       ${renderReaderPreferences()}
       <button class="mobile-rail-button icon-button" data-action="toggle-mobile-rail" type="button" aria-label="${mobileRailLabel}" title="${mobileRailLabel}" aria-expanded="${state.mobileRailOpen ? "true" : "false"}" aria-controls="reading-rail">
         ${renderRailToggleIcon()}
-      </button>
-      <button class="open-docs-button icon-button" data-action="open-switcher" type="button" aria-label="${escapeAttr(`Open ${openCount} documents`)}" title="${escapeAttr(`Open ${openCount} documents`)}">
-        ${renderOpenDocsIcon()}
-        <span id="open-doc-count" class="visually-hidden">Open ${openCount}</span>
-        <span class="open-docs-count-badge" aria-hidden="true">${openCount}</span>
       </button>
       <div class="reading-progress" aria-hidden="true">
         <span id="reading-progress-fill"></span>
@@ -477,7 +477,7 @@ function renderReadingRail() {
   const mobileClosed = state.readingPreference === "zen" && isMobileReadingViewport() && !state.mobileRailOpen;
 
   return `
-    <aside id="reading-rail" class="reading-rail ${railExposed ? "is-expanded" : ""}" aria-label="Reading workspace" aria-hidden="${mobileClosed ? "true" : "false"}" ${mobileClosed ? "inert" : ""} data-rail-expanded="${railExposed ? "true" : "false"}">
+    <aside id="reading-rail" class="reading-rail ${railExposed ? "is-expanded" : ""} ${state.dropError ? "has-drop-error" : ""}" aria-label="Reading workspace" aria-hidden="${mobileClosed ? "true" : "false"}" ${mobileClosed ? "inert" : ""} data-rail-expanded="${railExposed ? "true" : "false"}">
       <div class="rail-brand">
         <span class="rail-brand-full">danmd</span>
         <span class="rail-brand-mark" aria-hidden="true">d</span>
@@ -488,24 +488,29 @@ function renderReadingRail() {
           ${renderCloseIcon("rail-drawer-close-icon")}
         </button>
       </div>
-      <section class="rail-section">
-        <div class="rail-heading">
-          <span class="rail-heading-label">Reading</span>
-          <span class="rail-count">${readingFiles.length}</span>
-        </div>
-        <div class="rail-list">
-          ${readingFiles.length ? readingFiles.map(renderReadingEntry).join("") : `<div class="rail-empty">No active documents</div>`}
-        </div>
-      </section>
-      <section class="rail-section">
-        <div class="rail-heading">
-          <span class="rail-heading-label">Related</span>
-          <span class="rail-count">${relatedDocs.length}</span>
-        </div>
-        <div class="rail-list">
-          ${relatedDocs.length ? relatedDocs.map(renderRelatedEntry).join("") : `<div class="rail-empty">No suggestions</div>`}
-        </div>
-      </section>
+      <div class="rail-scroll">
+        <section class="rail-section">
+          <div class="rail-heading">
+            <span class="rail-heading-label">Reading</span>
+            <span class="rail-count">${readingFiles.length}</span>
+          </div>
+          <div class="rail-list">
+            ${readingFiles.length ? readingFiles.map(renderReadingEntry).join("") : `<div class="rail-empty">No active documents</div>`}
+          </div>
+        </section>
+        <section class="rail-section">
+          <div class="rail-heading">
+            <span class="rail-heading-label">Related</span>
+            <span class="rail-count">${relatedDocs.length}</span>
+          </div>
+          <div class="rail-list">
+            ${relatedDocs.length ? relatedDocs.map(renderRelatedEntry).join("") : `<div class="rail-empty">No suggestions</div>`}
+          </div>
+        </section>
+      </div>
+      <div class="rail-drop-feedback" role="status" aria-live="polite">
+        <span>${escapeHtml(state.dropError ?? "Drop to open")}</span>
+      </div>
     </aside>
   `;
 }
@@ -528,13 +533,14 @@ function currentReadingFiles() {
 
 function renderReadingEntry(file) {
   const isCurrent = file.path === state.activePath;
+  const displayPath = file.temporary ? "Temporary" : file.path;
   return `
     <div class="rail-doc ${isCurrent ? "is-current" : ""}">
-      <button class="rail-doc-main" data-doc-path="${escapeAttr(file.path)}" type="button" title="${escapeAttr(file.path)}">
+      <button class="rail-doc-main" data-doc-path="${escapeAttr(file.path)}" type="button" title="${escapeAttr(displayPath)}">
         <span class="rail-doc-icon">${renderRailFileIcon()}</span>
         <span class="rail-doc-text">
           <span class="rail-doc-name">${escapeHtml(file.name)}</span>
-          <span class="rail-doc-path">${escapeHtml(file.path)}</span>
+          <span class="rail-doc-path">${escapeHtml(displayPath)}</span>
         </span>
       </button>
       <button class="rail-doc-close" data-close-reading-doc="${escapeAttr(file.path)}" type="button" aria-label="${escapeAttr(`Close ${file.name}`)}">${renderCloseIcon("rail-close-icon")}</button>
@@ -705,30 +711,6 @@ function normalizePathFragment(value) {
   return String(value ?? "").replaceAll("\\", "/").replace(/\/+/g, "/");
 }
 
-function renderSwitcher() {
-  const openDocs = currentReadingFiles();
-  const openSet = new Set(openDocs.map((file) => file.path));
-  const otherDocs = state.files.filter((file) => !openSet.has(file.path));
-
-  return `
-    <aside class="document-switcher" aria-label="Document switcher">
-      <div class="switcher-header">
-        <div class="switcher-title">
-          <span class="switcher-root">${escapeHtml(state.context.rootName)}</span>
-          <span class="switcher-open-count">Open ${openDocs.length}</span>
-        </div>
-        <div class="switcher-actions">
-          <button class="switcher-close" data-action="close-switcher" type="button">Close</button>
-        </div>
-      </div>
-      <div class="switcher-list">
-        ${openDocs.length ? `<div class="switcher-group">Open ${openDocs.length}</div>${openDocs.map(renderDocOption).join("")}` : ""}
-        ${otherDocs.length ? `<div class="switcher-group">Documents</div>${otherDocs.map(renderDocOption).join("")}` : ""}
-      </div>
-    </aside>
-  `;
-}
-
 function renderThemeOptions() {
   const options = [
     ["system", "System"],
@@ -850,15 +832,6 @@ function renderThemePreferenceIcon() {
   `;
 }
 
-function renderOpenDocsIcon() {
-  return `
-    <svg class="reader-pref-icon" aria-hidden="true" viewBox="0 0 16 16" focusable="false">
-      <path d="M4.2 2.5h5.1l2.5 2.6v8.4H4.2Z" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/>
-      <path d="M9.3 2.7V5h2.3M2.2 4.5v9h7.6" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
-    </svg>
-  `;
-}
-
 function renderRailFileIcon() {
   return `
     <svg aria-hidden="true" viewBox="0 0 16 16" focusable="false">
@@ -889,19 +862,6 @@ function renderCloseIcon(className) {
     <svg class="${escapeAttr(className)}" aria-hidden="true" viewBox="0 0 16 16" focusable="false">
       <path d="m4.5 4.5 7 7M11.5 4.5l-7 7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
     </svg>
-  `;
-}
-
-function renderDocOption(file) {
-  const isCurrent = file.path === state.activePath;
-  return `
-    <button class="doc-option ${isCurrent ? "is-current" : ""}" data-doc-path="${escapeAttr(file.path)}" type="button" title="${escapeAttr(file.path)}">
-      <span>
-        <span class="doc-option-name">${escapeHtml(file.name)}</span>
-        <span class="doc-option-path">${escapeHtml(file.path)}</span>
-      </span>
-      ${isCurrent ? `<span class="doc-current-label">Current</span>` : ""}
-    </button>
   `;
 }
 
@@ -1639,7 +1599,7 @@ function scheduleMobileZenChromeCollapse() {
   mobileZenChromeCollapseTimer = window.setTimeout(() => {
     mobileZenChromeCollapseTimer = 0;
     const bar = document.querySelector(".reading-bar");
-    if (bar?.matches(":focus-within") || state.themeMenuOpen || state.renderingMenuOpen || state.switcherOpen) {
+    if (bar?.matches(":focus-within") || state.themeMenuOpen || state.renderingMenuOpen) {
       scheduleMobileZenChromeCollapse();
       return;
     }
@@ -1649,7 +1609,7 @@ function scheduleMobileZenChromeCollapse() {
 
 function resumeMobileZenChromeCollapseAfterRender() {
   const bar = document.querySelector(".reading-bar");
-  const menuOpen = state.themeMenuOpen || state.renderingMenuOpen || state.switcherOpen;
+  const menuOpen = state.themeMenuOpen || state.renderingMenuOpen;
   if (state.zenChromeExposure === "top" && !menuOpen && !bar?.matches(":focus-within")) {
     scheduleMobileZenChromeCollapse();
   }
@@ -1780,27 +1740,9 @@ function handleClick(event) {
   const switcherAction = event.target.closest("[data-action]");
   if (switcherAction) {
     const action = switcherAction.dataset.action;
-    if (action === "open-switcher") {
-      state.switcherOpen = true;
-      state.themeMenuOpen = false;
-      state.renderingMenuOpen = false;
-      saveScrollPosition();
-      renderReaderOrEmpty();
-      restoreScrollSoon();
-      return;
-    }
-    if (action === "close-switcher") {
-      state.switcherOpen = false;
-      state.themeMenuOpen = false;
-      state.renderingMenuOpen = false;
-      renderReaderOrEmpty();
-      restoreScrollSoon();
-      return;
-    }
     if (action === "toggle-theme-menu") {
       state.themeMenuOpen = !state.themeMenuOpen;
       state.renderingMenuOpen = false;
-      state.switcherOpen = false;
       saveScrollPosition();
       renderReaderOrEmpty();
       restoreScrollSoon();
@@ -1809,7 +1751,6 @@ function handleClick(event) {
     if (action === "toggle-rendering-menu") {
       state.renderingMenuOpen = !state.renderingMenuOpen;
       state.themeMenuOpen = false;
-      state.switcherOpen = false;
       saveScrollPosition();
       renderReaderOrEmpty();
       restoreScrollSoon();
@@ -1879,15 +1820,6 @@ function handleClick(event) {
     return;
   }
 
-  if (state.switcherOpen && !event.target.closest(".document-switcher") && !event.target.closest(".reading-bar")) {
-    state.switcherOpen = false;
-    state.themeMenuOpen = false;
-    state.renderingMenuOpen = false;
-    renderReaderOrEmpty();
-    restoreScrollSoon();
-    return;
-  }
-
   if ((state.themeMenuOpen || state.renderingMenuOpen) && !event.target.closest(".reader-preferences")) {
     state.themeMenuOpen = false;
     state.renderingMenuOpen = false;
@@ -1952,6 +1884,195 @@ function handleMessage(event) {
   frame.style.height = `${Math.ceil(Math.max(160, height))}px`;
 }
 
+function handleFileDragEnter(event) {
+  if (!isFileTransfer(event.dataTransfer)) {
+    return;
+  }
+
+  event.preventDefault();
+  const rail = dropRailForTarget(event.target);
+  if (!rail) {
+    return;
+  }
+
+  clearDropFeedback();
+  updateRailDropFeedback(rail, { active: true });
+}
+
+function handleFileDragOver(event) {
+  if (!isFileTransfer(event.dataTransfer)) {
+    return;
+  }
+
+  event.preventDefault();
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = "copy";
+  }
+  const rail = dropRailForTarget(event.target);
+  if (rail) {
+    clearDropFeedback();
+    updateRailDropFeedback(rail, { active: true });
+  }
+}
+
+function handleFileDragLeave(event) {
+  if (!isFileTransfer(event.dataTransfer)) {
+    return;
+  }
+
+  event.preventDefault();
+  const rail = dropRailForTarget(event.target);
+  if (rail && !(event.relatedTarget instanceof Node && rail.contains(event.relatedTarget))) {
+    updateRailDropFeedback(rail);
+  }
+}
+
+function handleFileDrop(event) {
+  if (!isFileTransfer(event.dataTransfer)) {
+    return;
+  }
+
+  event.preventDefault();
+  const rail = dropRailForTarget(event.target);
+  if (!rail) {
+    return;
+  }
+
+  updateRailDropFeedback(rail);
+  const dropRun = ++state.dropRun;
+  openDroppedFiles(event.dataTransfer.files, dropRun);
+}
+
+function isFileTransfer(dataTransfer) {
+  return Array.from(dataTransfer?.types ?? []).includes("Files");
+}
+
+function dropRailForTarget(target) {
+  const rail = target instanceof Element ? target.closest(".reading-rail") : null;
+  if (!rail) {
+    return null;
+  }
+  const rect = rail.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0 && getComputedStyle(rail).pointerEvents !== "none" ? rail : null;
+}
+
+function updateRailDropFeedback(rail, { active = false, error = null } = {}) {
+  rail.classList.toggle("is-drop-active", active);
+  rail.classList.toggle("has-drop-error", Boolean(error));
+  const feedback = rail.querySelector(".rail-drop-feedback span");
+  if (feedback) {
+    feedback.textContent = error ?? "Drop to open";
+  }
+}
+
+function clearDropFeedback() {
+  window.clearTimeout(dropFeedbackTimer);
+  dropFeedbackTimer = 0;
+  state.dropError = null;
+  const rail = document.querySelector(".reading-rail");
+  if (rail) {
+    updateRailDropFeedback(rail);
+  }
+}
+
+async function openDroppedFiles(fileList, dropRun) {
+  const files = Array.from(fileList ?? []);
+  if (files.length !== 1) {
+    showDropError("Drop one file");
+    return;
+  }
+
+  const file = files[0];
+  const metadata = droppedDocumentMetadata(file.name);
+  if (!metadata) {
+    showDropError("Markdown or TSX only");
+    return;
+  }
+
+  let content;
+  try {
+    content = await file.text();
+  } catch {
+    if (dropRun !== state.dropRun) {
+      return;
+    }
+    showDropError("Could not read file");
+    return;
+  }
+
+  if (dropRun !== state.dropRun) {
+    return;
+  }
+
+  const filePath = createTransientDocumentReference(file.name);
+  const documentPayload = {
+    path: filePath,
+    kind: metadata.kind,
+    language: metadata.language,
+    content,
+    size: file.size,
+    mtimeMs: file.lastModified,
+    title: droppedDocumentTitle(file.name, content, metadata.kind)
+  };
+  const fileEntry = {
+    path: filePath,
+    name: file.name,
+    basename: file.name.slice(0, -metadata.extension.length),
+    dir: "",
+    kind: metadata.kind,
+    language: metadata.language,
+    size: file.size,
+    mtimeMs: file.lastModified,
+    temporary: true
+  };
+
+  state.dropError = null;
+  state.transientDocuments.set(filePath, documentPayload);
+  state.files.push(fileEntry);
+  await loadDocument(filePath);
+}
+
+function droppedDocumentMetadata(fileName) {
+  const dotIndex = fileName.lastIndexOf(".");
+  const extension = dotIndex === -1 ? "" : fileName.slice(dotIndex).toLowerCase();
+  if (DROPPED_MARKDOWN_EXTENSIONS.has(extension)) {
+    return { extension, kind: "markdown", language: "markdown" };
+  }
+  if (extension === ".tsx") {
+    return { extension, kind: "source", language: "tsx" };
+  }
+  return null;
+}
+
+function createTransientDocumentReference(fileName) {
+  state.transientDocumentCounter += 1;
+  return `drop:${Date.now().toString(36)}:${state.transientDocumentCounter}:${fileName}`;
+}
+
+function droppedDocumentTitle(fileName, content, kind) {
+  if (kind === "markdown") {
+    const heading = content.match(/^#\s+(.+)$/m)?.[1]?.trim();
+    if (heading) {
+      return heading;
+    }
+  }
+  return fileName;
+}
+
+function showDropError(message) {
+  window.clearTimeout(dropFeedbackTimer);
+  state.dropError = message;
+  const rail = document.querySelector(".reading-rail");
+  if (rail) {
+    updateRailDropFeedback(rail, { error: message });
+  }
+  dropFeedbackTimer = window.setTimeout(() => {
+    if (state.dropError === message) {
+      clearDropFeedback();
+    }
+  }, 2000);
+}
+
 function closeReadingDocument(filePath) {
   const index = state.readingList.indexOf(filePath);
   if (index === -1) {
@@ -1963,6 +2084,7 @@ function closeReadingDocument(filePath) {
 
   if (filePath !== state.activePath) {
     state.readingList = nextReadingList;
+    releaseTransientDocument(filePath);
     persistState();
     renderReaderOrEmpty();
     scheduleZenChromeCollapse("rail");
@@ -1972,16 +2094,26 @@ function closeReadingDocument(filePath) {
 
   state.readingList = nextReadingList;
   const nextPath = nextReadingList[index] ?? nextReadingList[index - 1] ?? nextReadingList[0] ?? null;
+  state.activePath = null;
+  state.document = null;
+  releaseTransientDocument(filePath);
 
   if (nextPath) {
     loadDocument(nextPath, { restoreScroll: true });
     return;
   }
 
-  state.activePath = null;
-  state.document = null;
   persistState();
   renderEmptyWorkspace();
+}
+
+function releaseTransientDocument(filePath) {
+  if (!isTransientDocument(filePath)) {
+    return;
+  }
+
+  state.transientDocuments.delete(filePath);
+  state.files = state.files.filter((file) => file.path !== filePath);
 }
 
 function renderReaderOrEmpty() {
@@ -1998,19 +2130,6 @@ function handleKeyDown(event) {
   if (event.key === "Escape") {
     if (state.focus) {
       closeFocus();
-      event.preventDefault();
-      return;
-    }
-    if (state.switcherOpen) {
-      if (state.themeMenuOpen) {
-        state.themeMenuOpen = false;
-      } else if (state.renderingMenuOpen) {
-        state.renderingMenuOpen = false;
-      } else {
-        state.switcherOpen = false;
-      }
-      renderReaderOrEmpty();
-      restoreScrollSoon();
       event.preventDefault();
       return;
     }
@@ -2965,16 +3084,15 @@ function headingPathText(currentHeading, headings, currentIndex) {
 }
 
 function saveScrollPosition() {
-  if (!state.activePath) {
-    return;
-  }
-
   const stored = loadStoredState();
-  stored.scrollPositions = stored.scrollPositions ?? {};
-  stored.scrollPositions[state.activePath] = window.scrollY;
-  stored.activePath = state.activePath;
-  stored.readingList = state.readingList;
-  stored.openDocs = state.readingList;
+  if (state.activePath && !isTransientDocument(state.activePath)) {
+    stored.scrollPositions = stored.scrollPositions ?? {};
+    stored.scrollPositions[state.activePath] = window.scrollY;
+    stored.activePath = state.activePath;
+  }
+  const readingList = persistentReadingList();
+  stored.readingList = readingList;
+  stored.openDocs = readingList;
   stored.themePreference = state.themePreference;
   stored.renderingPreference = state.renderingPreference;
   stored.readingPreference = state.readingPreference;
@@ -2983,13 +3101,28 @@ function saveScrollPosition() {
 
 function persistState() {
   const stored = loadStoredState();
-  stored.activePath = state.activePath;
-  stored.readingList = state.readingList;
-  stored.openDocs = state.readingList;
+  if (!state.activePath || !isTransientDocument(state.activePath)) {
+    stored.activePath = state.activePath;
+  }
+  const readingList = persistentReadingList();
+  stored.readingList = readingList;
+  stored.openDocs = readingList;
   stored.themePreference = state.themePreference;
   stored.renderingPreference = state.renderingPreference;
   stored.readingPreference = state.readingPreference;
   writeStoredState(stored);
+}
+
+function persistentReadingList() {
+  return state.readingList.filter((filePath) => !isTransientDocument(filePath));
+}
+
+function isTransientDocument(filePath) {
+  if (!filePath) {
+    return false;
+  }
+  return state.transientDocuments.has(filePath)
+    || state.files.some((file) => file.path === filePath && file.temporary);
 }
 
 function loadStoredState() {
@@ -3144,7 +3277,6 @@ function setReadingPreference(value) {
   const scrollY = window.scrollY;
   state.themeMenuOpen = false;
   state.renderingMenuOpen = false;
-  state.switcherOpen = false;
 
   if (state.readingPreference !== nextPreference) {
     resetZenChromeState();

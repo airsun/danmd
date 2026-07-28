@@ -303,7 +303,7 @@ async function verifyBrowser() {
     await expectText(page, ".markdown-body h1", "Checkout Intelligence Brief");
     assertEqual(await page.title(), "Checkout Intelligence Brief · danmd", "browser title uses current document title");
     await waitForDocPath(page, "README.md");
-    await expectText(page, "#open-doc-count", "Open 1");
+    await expectReadingCount(page, 1);
     const initialBarState = await page.evaluate(() => {
       const bar = document.querySelector(".reading-bar");
       const line = document.querySelector(".reading-progress");
@@ -315,7 +315,6 @@ async function verifyBrowser() {
       const preferences = document.querySelector(".reader-preferences");
       const renderingButton = document.querySelector(".rendering-menu-button");
       const themeButton = document.querySelector(".reader-preferences .theme-menu-button");
-      const openButton = document.querySelector(".open-docs-button");
       const body = document.querySelector(".markdown-body");
       const barRect = bar.getBoundingClientRect();
       const lineRect = line.getBoundingClientRect();
@@ -325,7 +324,6 @@ async function verifyBrowser() {
       const railDocRect = railDoc.getBoundingClientRect();
       const identityRect = docIdentity.getBoundingClientRect();
       const preferencesRect = preferences.getBoundingClientRect();
-      const openRect = openButton.getBoundingClientRect();
       const bodyRect = body.getBoundingClientRect();
       return {
         sectionStatusCount: document.querySelectorAll("#section-status").length,
@@ -336,10 +334,9 @@ async function verifyBrowser() {
         themeText: themeButton.textContent,
         renderingButtonWidth: Math.round(renderingButton.getBoundingClientRect().width),
         themeButtonWidth: Math.round(themeButton.getBoundingClientRect().width),
-        openButtonWidth: Math.round(openRect.width),
         renderingIconCount: renderingButton.querySelectorAll("svg").length,
         themeIconCount: themeButton.querySelectorAll("svg").length,
-        openIconCount: openButton.querySelectorAll("svg").length,
+        openDocumentsControlCount: document.querySelectorAll(".open-docs-button").length,
         docIdentityText: docIdentity.textContent,
         docIdentityCursor: getComputedStyle(docIdentity).cursor,
         progressStatusCount: document.querySelectorAll("#progress-status").length,
@@ -357,7 +354,6 @@ async function verifyBrowser() {
         railDocTop: Math.round(railDocRect.top),
         identityTop: Math.round(identityRect.top),
         preferencesRight: Math.round(preferencesRect.right),
-        openLeft: Math.round(openRect.left),
         bodyTop: Math.round(bodyRect.top)
       };
     });
@@ -369,10 +365,9 @@ async function verifyBrowser() {
     assert(initialBarState.themeText.includes("System"), "theme preference is visible in the reading bar");
     assert(initialBarState.renderingButtonWidth <= 40, "rendering mode control is a compact icon button");
     assert(initialBarState.themeButtonWidth <= 40, "theme preference control is a compact icon button");
-    assert(initialBarState.openButtonWidth <= 40, "Open documents control is a compact icon button");
     assertEqual(initialBarState.renderingIconCount, 1, "rendering mode control uses an icon");
     assertEqual(initialBarState.themeIconCount, 1, "theme preference control uses an icon");
-    assertEqual(initialBarState.openIconCount, 1, "Open documents control uses an icon");
+    assertEqual(initialBarState.openDocumentsControlCount, 0, "reading bar removes the duplicate Documents control");
     assert(initialBarState.docIdentityText.includes("Checkout Intelligence Brief"), "reader column line carries document name");
     assert(initialBarState.docIdentityText.includes("README.md"), "reader column line carries document path");
     assertEqual(initialBarState.docIdentityCursor, "auto", "reader column document identity is static rather than a hoverable control");
@@ -385,7 +380,7 @@ async function verifyBrowser() {
     assert(initialBarState.railRight <= initialBarState.barLeft, "reading rail remains outside the reading bar area");
     assert(Math.abs(initialBarState.barBottom - initialBarState.lineBottom) <= 1, "reading progress sits on the bottom edge of the batch4 bar");
     assert(initialBarState.identityTop < initialBarState.bodyTop, "reader column identity sits above the Markdown content");
-    assert(initialBarState.preferencesRight <= initialBarState.openLeft, "desktop reader preference controls do not overlap the Open control");
+    assert(initialBarState.preferencesRight <= initialBarState.barRight, "desktop reader preferences stay inside the reading bar");
     assert(initialBarState.railDocTop > initialBarState.railHeadingTop, "reading rail document list follows the rail section heading");
     const initialRailState = await page.evaluate(() => {
       const readingPaths = [...document.querySelectorAll(".rail-doc [data-doc-path]")]
@@ -482,6 +477,12 @@ async function verifyBrowser() {
     assert(idleLayout.singleColumn, `idle Zen uses one reader column (${idleLayout.gridTemplateColumns})`);
     assert(!idleLayout.barVisible, "idle Zen hides the reading bar");
     assert(!idleLayout.railVisible, "idle Zen hides the Reading rail");
+    assertEqual(await page.locator(".reading-rail").evaluate((rail) => getComputedStyle(rail).pointerEvents), "none", "hidden desktop Zen rail cannot receive drops");
+    const readingBeforeHiddenDrop = await page.locator(".rail-doc").count();
+    await dropFilesOnRail(page, [
+      { name: "hidden.md", type: "text/markdown", content: "# Hidden\n" }
+    ], ".reader");
+    assertEqual(await page.locator(".rail-doc").count(), readingBeforeHiddenDrop, "hidden Zen rail does not act as a page-wide drop target");
     assert(!idleLayout.brandVisible, "idle Zen hides danmd brand chrome");
     assertEqual(idleLayout.visibleCountSignals, 0, "idle Zen hides Reading and Related counts");
     assertEqual(idleLayout.visibleDocSignals, 0, "idle Zen hides document icons");
@@ -527,6 +528,13 @@ async function verifyBrowser() {
     assertEqual(railLayout.bodyLeft, baselineBody.left, "rail overlay does not move document content");
     assertEqual(railLayout.bodyWidth, baselineBody.width, "rail overlay does not resize document content");
     assertEqual(railLayout.scrollY, baselineBody.scrollY, "rail overlay preserves document scroll");
+    await dropFilesOnRail(page, [
+      { name: "visible.md", type: "text/markdown", content: "# Visible\n" }
+    ], ".reading-rail", ["dragenter", "dragover"]);
+    assertEqual(await page.locator(".reading-rail.is-drop-active").count(), 1, "revealed Zen rail accepts drag intent");
+    await dropFilesOnRail(page, [
+      { name: "visible.md", type: "text/markdown", content: "# Visible\n" }
+    ], ".reading-rail", ["dragleave"]);
     await page.screenshot({ path: "/tmp/danmd-deep-zen-desktop-rail.png", fullPage: false });
 
     await page.dispatchEvent(".zen-top-intent", "pointerover");
@@ -705,16 +713,18 @@ async function verifyBrowser() {
     await closeReadingEntry(page, "CheckoutPanel.tsx");
     await waitForDocPath(page, "README.md");
     await expectText(page, ".markdown-body h1", "Checkout Intelligence Brief");
-    await expectText(page, "#open-doc-count", "Open 1");
+    await expectReadingCount(page, 1);
 
     await assertThemeState(page, { preference: "system", resolved: "light" });
     await page.waitForSelector(".markdown-body");
     await page.waitForSelector(".mermaid-figure svg", { timeout: 10000 });
     await page.screenshot({ path: "/tmp/danmd-light-desktop.png", fullPage: false });
 
-    const switcherVisible = await page.locator(".document-switcher").count();
-    assertEqual(switcherVisible, 0, "document switcher is transient by default");
-    assertEqual(await page.locator(".switcher-backdrop").count(), 0, "document switcher does not render a modal backdrop");
+    assertEqual(await page.locator(".open-docs-button").count(), 0, "reading bar removes the duplicate Documents entry");
+    assertEqual(await page.locator(".document-switcher").count(), 0, "document switcher is removed");
+    assertEqual(await page.locator(".switcher-group").count(), 0, "complete Documents catalog is removed");
+    assertEqual(await page.locator(".rail-drop-feedback").count(), 1, "Reading rail owns one transient drop feedback surface");
+    assertEqual(await page.locator(".rail-drop-feedback:visible").count(), 0, "drop feedback is absent at rest");
     assertEqual(await page.locator(".theme-option[data-theme-preference]").count(), 0, "theme menu options are closed by default");
     assertEqual(await page.locator(".reader-preferences .theme-menu-button").count(), 1, "compact theme menu is available in the reading bar");
     assertEqual(await page.locator(".rendering-menu-button").count(), 1, "compact rendering menu is available in the reading bar");
@@ -748,35 +758,152 @@ async function verifyBrowser() {
     assertEqual(standardAfterCancel.statusText, "", "switching back to Standard clears pending enhancement status");
     assertEqual(standardAfterCancel.plannedTargets, 0, "switching back to Standard leaves no planned Deluxe targets on the document");
 
-    await openSwitcher(page);
-    const switcherPlacement = await page.$eval(".document-switcher", (switcher) => {
-      const rect = switcher.getBoundingClientRect();
-      return {
-        left: rect.left,
-        right: rect.right,
-        viewportWidth: window.innerWidth
-      };
-    });
-    assert(switcherPlacement.left > switcherPlacement.viewportWidth / 2, "document switcher is a right-aligned compact popover");
-    assert(switcherPlacement.viewportWidth - switcherPlacement.right < 80, "document switcher sits near the right reading controls");
-    await expectText(page, ".switcher-open-count", "Open 1");
-    const firstSwitcherGroup = await page.locator(".switcher-group").first().innerText();
-    assert(firstSwitcherGroup.toLowerCase().includes("open 1"), "switcher Open group includes open document count");
-    assertEqual(await page.locator(".document-switcher .theme-menu-button").count(), 0, "switcher header no longer duplicates theme preference control");
-    assertEqual(await page.locator(".theme-option[data-theme-preference]").count(), 0, "theme menu options are closed by default");
-    const closedSwitcherText = await page.locator(".document-switcher").innerText();
-    assert(!closedSwitcherText.includes("Appearance"), "switcher no longer reserves an Appearance section");
-    await page.mouse.click(24, 220);
-    await page.waitForSelector(".document-switcher", { state: "detached" });
-    await openSwitcher(page);
-    await closeSwitcher(page);
+    const rootBeforeDrop = (await fetchJson(`${baseUrl}/api/context`)).root;
+    const outsideMarkdown = {
+      name: "outside.md",
+      type: "text/markdown",
+      content: "# Dropped Markdown\n\nOpened directly from a browser File.\n"
+    };
+    await dropFilesOnRail(page, [outsideMarkdown], ".reading-rail", ["dragenter", "dragover"]);
+    assertEqual(await page.locator(".reading-rail.is-drop-active").count(), 1, "supported file drag visibly activates the Reading rail");
+    await expectText(page, ".rail-drop-feedback", "Drop to open");
+    await page.screenshot({ path: "/tmp/danmd-drop-to-open-active.png", fullPage: false });
+    await dropSupportedFileOnRail(page, [
+      outsideMarkdown
+    ]);
+    await expectText(page, ".markdown-body h1", "Dropped Markdown");
+    await expectText(page, ".rail-doc.is-current .rail-doc-name", "outside.md");
+    assertEqual((await fetchJson(`${baseUrl}/api/context`)).root, rootBeforeDrop, "drop-to-open keeps the server root unchanged");
+
+    const firstDroppedPath = await page.locator(".rail-doc.is-current [data-doc-path]").getAttribute("data-doc-path");
+    assert(firstDroppedPath, "dropped Markdown receives a session reference");
+    await openDocument(page, "README.md");
+    await expectText(page, ".markdown-body h1", "Checkout Intelligence Brief");
+    await openDocument(page, firstDroppedPath);
+    await expectText(page, ".markdown-body h1", "Dropped Markdown");
+    await closeReadingEntry(page, firstDroppedPath);
+    await expectText(page, ".markdown-body h1", "Checkout Intelligence Brief");
+    assertEqual(await page.locator(`[data-doc-path='${firstDroppedPath}']`).count(), 0, "closing a dropped document releases its list entry");
+
+    await dropSupportedFileOnRail(page, [
+      {
+        name: "reload.md",
+        type: "text/markdown",
+        content: "# Reload Transient\n"
+      }
+    ]);
+    const reloadDroppedPath = await page.locator(".rail-doc.is-current [data-doc-path]").getAttribute("data-doc-path");
+    const transientStorage = await page.evaluate((root) => JSON.parse(localStorage.getItem(`danmd:v1:${root}`) ?? "{}"), context.root);
+    assert(!transientStorage.readingList?.includes(reloadDroppedPath), "temporary Reading entries are not persisted");
+    assert(transientStorage.activePath !== reloadDroppedPath, "temporary active paths are not persisted");
+    await page.reload({ waitUntil: "networkidle" });
+    await expectText(page, ".markdown-body h1", "Checkout Intelligence Brief");
+    assertEqual(await page.locator(`[data-doc-path='${reloadDroppedPath}']`).count(), 0, "reload removes dropped documents");
+
+    for (const extension of ["markdown", "mdown", "mkd"]) {
+      await dropSupportedFileOnRail(page, [
+        {
+          name: `alternate.${extension}`,
+          type: "text/markdown",
+          content: `# Alternate ${extension}\n`
+        }
+      ]);
+      await expectText(page, ".markdown-body h1", `Alternate ${extension}`);
+      const alternatePath = await page.locator(".rail-doc.is-current [data-doc-path]").getAttribute("data-doc-path");
+      await closeReadingEntry(page, alternatePath);
+    }
+
+    await dropSupportedFileOnRail(page, [
+      {
+        name: "DroppedPanel.tsx",
+        type: "text/typescript",
+        content: "export default function DroppedPanel() { return <main><h1>Dropped TSX</h1></main>; }\n"
+      }
+    ]);
+    await waitForTsxPreview(page, { expectedText: "Dropped TSX" });
+
+    await dropSupportedFileOnRail(page, [
+      {
+        name: "duplicate.md",
+        type: "text/markdown",
+        content: "# Duplicate One\n"
+      }
+    ]);
+    await dropSupportedFileOnRail(page, [
+      {
+        name: "duplicate.md",
+        type: "text/markdown",
+        content: "# Duplicate Two\n"
+      }
+    ]);
+    await page.waitForFunction(() => [...document.querySelectorAll(".rail-doc-name")]
+      .filter((node) => node.textContent.trim() === "duplicate.md").length === 2);
+    const duplicateEntries = await page.locator(".rail-doc").filter({ hasText: "duplicate.md" }).count();
+    assertEqual(duplicateEntries, 2, "same-name drops create independent Open entries");
+    const duplicatePaths = await page.locator(".rail-doc").filter({ hasText: "duplicate.md" })
+      .locator("[data-doc-path]").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-doc-path")));
+    const currentDuplicatePath = await page.locator(".rail-doc.is-current [data-doc-path]").getAttribute("data-doc-path");
+    const inactiveDuplicatePath = duplicatePaths.find((filePath) => filePath !== currentDuplicatePath);
+    await closeReadingEntry(page, inactiveDuplicatePath);
+    assertEqual(await page.locator(".rail-doc.is-current [data-doc-path]").getAttribute("data-doc-path"), currentDuplicatePath, "closing an inactive temporary entry preserves the current document");
+    assertEqual(await page.locator(".rail-doc").filter({ hasText: "duplicate.md" }).count(), 1, "closing an inactive temporary entry releases only that entry");
+
+    await dropFilesOnRail(page, [
+      {
+        name: "slow.md",
+        type: "text/markdown",
+        content: "# Slow Drop\n",
+        readDelayMs: 180
+      }
+    ]);
+    await dropSupportedFileOnRail(page, [
+      {
+        name: "fast.md",
+        type: "text/markdown",
+        content: "# Fast Drop\n"
+      }
+    ]);
+    const fastDroppedPath = await page.locator(".rail-doc.is-current [data-doc-path]").getAttribute("data-doc-path");
+    await page.waitForTimeout(240);
+    await expectText(page, ".rail-doc.is-current .rail-doc-name", "fast.md");
+    assertEqual(await page.locator(".rail-doc-name").filter({ hasText: "slow.md" }).count(), 0, "a stale slow drop never registers after a newer drop");
+    assertEqual(await page.locator(".rail-doc.is-current [data-doc-path]").getAttribute("data-doc-path"), fastDroppedPath, "the latest drop remains active after an older read settles");
+    const activeBeforeInvalidDrop = await page.locator(".rail-doc.is-current [data-doc-path]").getAttribute("data-doc-path");
+
+    await dropFilesOnRail(page, [
+      { name: "one.md", type: "text/markdown", content: "# One\n" },
+      { name: "two.md", type: "text/markdown", content: "# Two\n" }
+    ]);
+    await expectText(page, ".rail-drop-feedback", "Drop one file");
+    assertEqual(await page.locator(".rail-doc.is-current [data-doc-path]").getAttribute("data-doc-path"), activeBeforeInvalidDrop, "multiple-file rejection preserves the active document");
+
+    await dropFilesOnRail(page, [
+      { name: "notes.txt", type: "text/plain", content: "Not supported\n" }
+    ]);
+    await expectText(page, ".rail-drop-feedback", "Markdown or TSX only");
+    assertEqual(await page.locator(".rail-doc.is-current [data-doc-path]").getAttribute("data-doc-path"), activeBeforeInvalidDrop, "unsupported-file rejection preserves the active document");
+
+    await dropFilesOnRail(page, [
+      { name: "unreadable.md", type: "text/markdown", content: "# Unreadable\n", forceReadError: true }
+    ]);
+    await expectText(page, ".rail-drop-feedback", "Could not read file");
+    assertEqual(await page.locator(".rail-doc.is-current [data-doc-path]").getAttribute("data-doc-path"), activeBeforeInvalidDrop, "read failure preserves the active document");
+    await page.waitForTimeout(2100);
+    assertEqual(await page.locator(".rail-drop-feedback:visible").count(), 0, "drop error clears after two seconds");
+
+    const outsideDropResult = await dropFilesOnRail(page, [
+      { name: "misdrop.md", type: "text/markdown", content: "# Misdrop\n" }
+    ], ".reader");
+    assert(outsideDropResult.every((entry) => entry.defaultPrevented), "file drag events outside the target suppress browser navigation");
+    assertEqual(await page.locator(".rail-doc.is-current [data-doc-path]").getAttribute("data-doc-path"), activeBeforeInvalidDrop, "outside drop leaves the active document unchanged");
+
+    await openDocument(page, "README.md");
+    await expectText(page, ".markdown-body h1", "Checkout Intelligence Brief");
 
     const lightSvg = await page.locator(".mermaid-figure svg").first().evaluate((svg) => svg.outerHTML);
     await setThemePreference(page, "dark");
     await assertThemeState(page, { preference: "dark", resolved: "dark" });
-    await openSwitcher(page);
-    await assertThemeSurface(page, ".document-switcher", "dark document switcher", "dark");
-    await closeSwitcher(page);
+    await assertThemeSurface(page, ".reading-rail", "dark Reading rail", "dark");
     await page.waitForFunction((previousSvg) => {
       const svg = document.querySelector(".mermaid-figure svg");
       return svg && svg.outerHTML !== previousSvg;
@@ -801,7 +928,7 @@ async function verifyBrowser() {
     await assertThemeSurface(page, ".mermaid-figure", "dark inline Mermaid figure", "dark");
 
     await openDocument(page, "architecture.md");
-    await expectText(page, "#open-doc-count", "Open 2");
+    await expectReadingCount(page, 2);
     const readingAfterSecondOpen = await page.evaluate(() => [...document.querySelectorAll(".rail-doc [data-doc-path]")]
       .map((node) => node.getAttribute("data-doc-path")));
     assertEqual(readingAfterSecondOpen.length, 2, "opening another document adds one Reading List entry");
@@ -866,7 +993,7 @@ async function verifyBrowser() {
     await assertReadingPreference(page, "standard");
 
     await openDocument(page, "decision-matrix.md");
-    await expectText(page, "#open-doc-count", "Open 2");
+    await expectReadingCount(page, 2);
     await page.waitForSelector(".table-figure");
     await expectText(page, ".markdown-body h1", "Checkout Route Decision Matrix");
     await waitForDocPath(page, "decision-matrix.md");
@@ -998,7 +1125,7 @@ async function verifyBrowser() {
     await assertReadingPreference(page, "standard");
 
     await openDocument(page, "code-runbook.md");
-    await expectText(page, "#open-doc-count", "Open 3");
+    await expectReadingCount(page, 3);
     await page.waitForSelector(".code-figure");
     await expectText(page, ".markdown-body h1", "Checkout Route Code Runbook");
     await waitForDocPath(page, "code-runbook.md");
@@ -1241,7 +1368,7 @@ async function verifyBrowser() {
       await closeReadingEntry(page, filePath);
     }
     await expectText(page, ".empty-state", "No document in Reading.");
-    await expectText(page, "#open-doc-count", "Open 0");
+    await expectReadingCount(page, 0);
     assertEqual(await page.title(), "No active document · danmd", "browser title clears after closing all documents");
     const emptyReadingBarState = await page.evaluate(() => ({
       identityText: document.querySelector(".reading-doc-identity")?.textContent.trim() ?? "",
@@ -1253,10 +1380,8 @@ async function verifyBrowser() {
     assertEqual(emptyReadingBarState.pathLineCount, 0, "empty reader bar does not show stale document path");
     assertEqual(emptyReadingBarState.title, "No active document", "empty reader bar title does not reuse launch context");
     assertEqual(emptyReadingBarState.activeRailCount, 0, "empty reader has no current rail document");
-    await openSwitcher(page);
-    await expectText(page, ".switcher-open-count", "Open 0");
-    assertEqual(await page.locator(".doc-option.is-current").count(), 0, "empty document switcher has no stale current document");
-    await closeSwitcher(page);
+    assertEqual(await page.locator(".document-switcher").count(), 0, "empty reader does not restore a duplicate document surface");
+    assertEqual(await page.locator(".rail-drop-feedback:visible").count(), 0, "empty Reading rail keeps drop feedback hidden at rest");
     const healthAfterClosingAll = await fetchJson(`${baseUrl}/api/health`);
     assert(healthAfterClosingAll.ok, "closing the final Reading List entry does not stop the service");
 
@@ -1265,34 +1390,29 @@ async function verifyBrowser() {
     await mobile.goto(baseUrl, { waitUntil: "networkidle" });
     await assertThemeState(mobile, { preference: "system", resolved: "dark" });
     await mobile.waitForSelector(".markdown-body");
-    await expectText(mobile, "#open-doc-count", "Open 1");
+    await expectReadingCount(mobile, 1);
     await expectText(mobile, ".rendering-menu-button", "Standard");
     await expectText(mobile, ".reader-preferences .theme-menu-button", "System");
     const mobileBarState = await mobile.evaluate(() => {
       const preferences = document.querySelector(".reader-preferences");
-      const openButton = document.querySelector(".open-docs-button");
       const body = document.querySelector(".markdown-body");
       const prefsRect = preferences.getBoundingClientRect();
-      const openRect = openButton.getBoundingClientRect();
       const bodyRect = body.getBoundingClientRect();
-      const overlaps = !(prefsRect.right <= openRect.left || openRect.right <= prefsRect.left || prefsRect.bottom <= openRect.top || openRect.bottom <= prefsRect.top);
       return {
         pageFits: document.documentElement.scrollWidth <= window.innerWidth + 1,
         preferencesVisible: prefsRect.width > 0 && prefsRect.height > 0,
         preferencesBeforeBody: prefsRect.bottom < bodyRect.top,
-        overlapsOpen: overlaps,
         renderingButtonWidth: Math.round(document.querySelector(".rendering-menu-button").getBoundingClientRect().width),
         themeButtonWidth: Math.round(document.querySelector(".reader-preferences .theme-menu-button").getBoundingClientRect().width),
-        openButtonWidth: Math.round(openButton.getBoundingClientRect().width)
+        openDocumentsControlCount: document.querySelectorAll(".open-docs-button").length
       };
     });
     assert(mobileBarState.pageFits, "mobile top-bar preferences do not create page-level horizontal overflow");
     assert(mobileBarState.preferencesVisible, "mobile top-bar preferences remain visible");
     assert(mobileBarState.preferencesBeforeBody, "mobile top-bar preferences stay above document content");
-    assert(!mobileBarState.overlapsOpen, "mobile preference controls do not overlap the Open control");
     assert(mobileBarState.renderingButtonWidth <= 96, "mobile rendering control stays compact with visible label");
     assert(mobileBarState.themeButtonWidth <= 88, "mobile theme control stays compact with visible label");
-    assert(mobileBarState.openButtonWidth <= 38, "mobile Open control stays icon-sized");
+    assertEqual(mobileBarState.openDocumentsControlCount, 0, "mobile bar removes the duplicate Documents control");
 
     await mobile.click(".zen-mode-button");
     await assertReadingPreference(mobile, "zen");
@@ -1305,6 +1425,7 @@ async function verifyBrowser() {
     assert(!mobileIdle.leftSignalVisible, "mobile idle Zen omits the desktop left signal");
     assert(mobileIdle.railInert, "mobile idle Zen drawer is removed from keyboard navigation");
     assertEqual(mobileIdle.railAriaHidden, "true", "mobile idle Zen drawer is hidden from assistive technology");
+    assertEqual(await mobile.locator(".reading-rail").evaluate((rail) => getComputedStyle(rail).pointerEvents), "none", "hidden mobile Zen rail cannot receive drops");
     assertEqual(await mobile.locator(".reading-bar").evaluate((bar) => bar.hasAttribute("inert")), true, "mobile idle Zen reading bar is inert");
     const reducedMotionState = await mobile.evaluate(() => ({
       barDuration: getComputedStyle(document.querySelector(".reading-bar")).transitionDuration,
@@ -1346,7 +1467,7 @@ async function verifyBrowser() {
     assertEqual((await readMobileZenChrome(mobile)).exposure, "idle", "a completed mobile bar menu action returns idle after 2 seconds without blur");
 
     await mobile.click(".zen-top-intent");
-    await mobile.locator(".open-docs-button").focus();
+    await mobile.locator(".mobile-rail-button").focus();
     await mobile.waitForTimeout(2100);
     assertEqual((await readMobileZenChrome(mobile)).exposure, "top", "keyboard focus in the mobile bar keeps it exposed");
     await mobile.click(".markdown-body p");
@@ -1363,6 +1484,10 @@ async function verifyBrowser() {
     assertEqual(mobileDrawer.railAriaHidden, "false", "open mobile drawer enters the accessibility tree");
     assertEqual(mobileDrawer.activeElementClass, "rail-drawer-close", "drawer opening focuses the close control");
     assert(mobileDrawer.pageFits, "open mobile drawer keeps the page within the viewport");
+    await dropFilesOnRail(mobile, [
+      { name: "mobile-visible.md", type: "text/markdown", content: "# Mobile visible\n" }
+    ], ".reading-rail", ["dragenter", "dragover"]);
+    assertEqual(await mobile.locator(".reading-rail.is-drop-active").count(), 1, "open mobile Reading drawer accepts drag intent");
     await waitForCompositorSettle(mobile);
     await mobile.screenshot({ path: "/tmp/danmd-deep-zen-mobile-drawer.png", fullPage: false });
 
@@ -1763,6 +1888,7 @@ async function createRelatedDocsFixture() {
   await fs.promises.mkdir(openspecSpecDir, { recursive: true });
   await fs.promises.mkdir(vibeRun, { recursive: true });
 
+  await fs.promises.writeFile(path.join(root, "README.md"), "# Related Workspace\n\nStable default document fixture.\n");
   await fs.promises.writeFile(path.join(openspecChange, "proposal.md"), "# Proposal\n\nOpenSpec proposal fixture.\n");
   await fs.promises.writeFile(path.join(openspecChange, "design.md"), "# Design\n\nOpenSpec design fixture.\n");
   await fs.promises.writeFile(path.join(openspecChange, "tasks.md"), "# Tasks\n\n- [ ] Verify reading workspace.\n");
@@ -1832,13 +1958,29 @@ async function verifyRelatedDocsWorkspace(browser, baseUrl, fixture) {
       headers: { "content-type": "application/json" }
     });
     await page.goto(baseUrl, { waitUntil: "networkidle" });
+    await waitForDocPath(page, "README.md");
+    const disappearingEntry = await page.$(".rail-related[data-doc-path='disappearing.md']");
+    assert(disappearingEntry, "stale-file scenario captures a Related entry before deletion");
     await fs.promises.rm(fixture.disappearingDoc);
-    await openDocument(page, "disappearing.md");
+    await disappearingEntry.click();
     await expectText(page, ".reader-notice", "Could not open disappearing.md");
     const afterMissingOpen = await railPaths(page);
-    assert(!afterMissingOpen.readingPaths.includes("disappearing.md"), "missing document is pruned from Reading after failed load");
+    assert(!afterMissingOpen.readingPaths.includes("disappearing.md"), "missing Related document does not enter Reading after failed load");
 
-    await openDocument(page, "openspec/changes/checkout-routing/proposal.md");
+    await page.evaluate(({ root, activePath }) => {
+      localStorage.setItem(`danmd:v1:${root}`, JSON.stringify({
+        readingList: [activePath],
+        openDocs: [activePath],
+        activePath,
+        themePreference: "system",
+        renderingPreference: "standard",
+        readingPreference: "standard"
+      }));
+    }, {
+      root: fixture.root,
+      activePath: "openspec/changes/checkout-routing/proposal.md"
+    });
+    await page.reload({ waitUntil: "networkidle" });
     await waitForDocPath(page, "openspec/changes/checkout-routing/proposal.md");
     const rootOpenSpecRail = await railPaths(page);
     assert(rootOpenSpecRail.relatedPaths.includes("openspec/changes/checkout-routing/design.md"), "directory OpenSpec Related Docs include design with root-relative path");
@@ -2011,16 +2153,17 @@ async function waitForDocPath(page, expectedPath) {
 }
 
 async function openDocument(page, filePath) {
-  await openSwitcher(page);
-  await page.evaluate((targetPath) => {
-    const option = [...document.querySelectorAll("[data-doc-path]")]
+  const clicked = await page.evaluate((targetPath) => {
+    const option = [...document.querySelectorAll(".reading-rail [data-doc-path]")]
       .find((element) => element.dataset.docPath === targetPath);
     if (!option) {
-      throw new Error(`Missing document option: ${targetPath}`);
+      return false;
     }
     option.click();
+    return true;
   }, filePath);
-  await page.waitForSelector(".document-switcher", { state: "detached" });
+  assert(clicked, `Reading rail exposes ${filePath}`);
+  await waitForDocPath(page, filePath);
 }
 
 async function closeReadingEntry(page, filePath) {
@@ -2036,13 +2179,64 @@ async function closeReadingEntry(page, filePath) {
     .some((node) => node.getAttribute("data-doc-path") === targetPath), filePath);
 }
 
-async function openSwitcher(page) {
-  if (await page.locator(".document-switcher").count()) {
-    return;
-  }
-  await revealZenTopIfIdle(page);
-  await page.click("[data-action='open-switcher']");
-  await page.waitForSelector(".document-switcher");
+async function dropFilesOnRail(page, files, selector = ".reading-rail", eventTypes = ["dragenter", "dragover", "drop"]) {
+  return page.evaluate(({ droppedFiles, targetSelector, dispatchedEventTypes }) => {
+    const target = document.querySelector(targetSelector);
+    if (!target) {
+      throw new Error(`Missing drop target: ${targetSelector}`);
+    }
+
+    const transfer = new DataTransfer();
+    for (const file of droppedFiles) {
+      const droppedFile = new File([file.content], file.name, {
+        type: file.type,
+        lastModified: file.lastModified ?? 1
+      });
+      if (file.forceReadError) {
+        Object.defineProperty(droppedFile, "text", {
+          configurable: true,
+          value: async () => {
+            throw new Error("Synthetic read failure");
+          }
+        });
+      } else if (file.readDelayMs) {
+        const readText = droppedFile.text.bind(droppedFile);
+        Object.defineProperty(droppedFile, "text", {
+          configurable: true,
+          value: async () => {
+            await new Promise((resolve) => setTimeout(resolve, file.readDelayMs));
+            return readText();
+          }
+        });
+      }
+      transfer.items.add(droppedFile);
+    }
+
+    const results = [];
+    for (const type of dispatchedEventTypes) {
+      const event = new DragEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        dataTransfer: transfer
+      });
+      target.dispatchEvent(event);
+      results.push({ type, defaultPrevented: event.defaultPrevented });
+    }
+
+    return results;
+  }, {
+    droppedFiles: files,
+    targetSelector: selector,
+    dispatchedEventTypes: eventTypes
+  });
+}
+
+async function dropSupportedFileOnRail(page, files) {
+  const result = await dropFilesOnRail(page, files);
+  await page.waitForFunction((expectedName) =>
+    document.querySelector(".rail-doc.is-current .rail-doc-name")?.textContent.trim() === expectedName,
+  files[0].name);
+  return result;
 }
 
 async function clickZenMode(page) {
@@ -2061,14 +2255,6 @@ async function revealZenTopIfIdle(page) {
   await page.hover(".zen-top-intent");
   await page.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "top");
   await page.waitForFunction(() => document.querySelector(".reading-bar").getBoundingClientRect().top >= 0);
-}
-
-async function closeSwitcher(page) {
-  if (!(await page.locator(".document-switcher").count())) {
-    return;
-  }
-  await page.click(".switcher-close");
-  await page.waitForSelector(".document-switcher", { state: "detached" });
 }
 
 async function setThemePreference(page, preference) {
@@ -2131,6 +2317,13 @@ async function scalePercent(page) {
 async function expectText(page, selector, expected) {
   const text = await page.locator(selector).innerText();
   assert(text.includes(expected), `${selector} includes ${expected}`);
+}
+
+async function expectReadingCount(page, expected) {
+  const actual = await page.evaluate(() => [...document.querySelectorAll(".rail-heading")]
+    .find((heading) => heading.querySelector(".rail-heading-label")?.textContent.trim() === "Reading")
+    ?.querySelector(".rail-count")?.textContent.trim() ?? "");
+  assertEqual(actual, String(expected), `Reading count is ${expected}`);
 }
 
 async function assertThemeState(page, expected) {

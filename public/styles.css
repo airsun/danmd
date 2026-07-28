@@ -215,10 +215,15 @@ button {
   top: 0;
   height: 100vh;
   max-height: 100vh;
-  overflow: auto;
+  overflow: hidden;
   border-right: 1px solid var(--line);
   background: var(--paper);
-  padding: 0 0 2rem;
+}
+
+.rail-scroll {
+  height: calc(100vh - var(--bar-height));
+  overflow: auto;
+  padding-bottom: 2rem;
 }
 
 .rail-brand {
@@ -331,6 +336,40 @@ button {
   display: grid;
   gap: 0.1rem;
   padding: 0 0.35rem;
+}
+
+.rail-drop-feedback {
+  position: absolute;
+  inset: var(--bar-height) 0 0;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  border: 1px dashed transparent;
+  background: color-mix(in oklch, var(--paper) 94%, transparent);
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 650;
+  text-align: center;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.reading-rail.is-drop-active .rail-drop-feedback,
+.reading-rail.has-drop-error .rail-drop-feedback {
+  opacity: 1;
+  visibility: visible;
+}
+
+.reading-rail.is-drop-active .rail-drop-feedback {
+  border-color: var(--accent);
+  background: color-mix(in oklch, var(--paper) 86%, var(--accent-weak));
+  color: var(--ink);
+}
+
+.reading-rail.has-drop-error .rail-drop-feedback {
+  border-color: var(--danger);
+  color: var(--danger);
 }
 
 .rail-doc {
@@ -538,7 +577,7 @@ button {
   width: min(var(--zen-rail-max), calc(100vw - 2rem));
   height: 100vh;
   max-height: 100vh;
-  overflow: auto;
+  overflow: hidden;
   border-right: 1px solid var(--line);
   background: var(--paper);
   transform: translateX(-100%);
@@ -567,7 +606,7 @@ button {
   top: 0;
   z-index: 20;
   display: grid;
-  grid-template-columns: minmax(0, var(--reader-max)) auto auto;
+  grid-template-columns: minmax(0, var(--reader-max)) auto;
   grid-template-rows: auto 1px;
   align-items: center;
   justify-content: center;
@@ -613,12 +652,6 @@ button {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   font-size: 0.72rem;
   line-height: 1.35;
-}
-
-.open-docs-button {
-  justify-self: end;
-  grid-column: 3;
-  position: relative;
 }
 
 .reader-preferences {
@@ -669,25 +702,6 @@ button {
   width: 1rem;
   height: 1rem;
   display: block;
-}
-
-.open-docs-count-badge {
-  position: absolute;
-  top: -0.32rem;
-  right: -0.28rem;
-  min-width: 1.05rem;
-  height: 1.05rem;
-  display: grid;
-  place-items: center;
-  border: 1px solid var(--bar-bg);
-  border-radius: 999px;
-  background: var(--accent);
-  padding: 0 0.22rem;
-  color: var(--paper);
-  font-size: 0.62rem;
-  font-weight: 800;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
 }
 
 .reader-pref-state-dot {
@@ -1212,143 +1226,6 @@ button {
   text-align: left;
 }
 
-.document-switcher {
-  position: fixed;
-  top: 1rem;
-  right: clamp(1rem, 4vw, 3rem);
-  z-index: 50;
-  width: min(25rem, calc(100vw - 2rem));
-  max-height: min(32rem, calc(100vh - 5.5rem));
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--paper);
-  box-shadow: var(--shadow);
-}
-
-.switcher-header {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.85rem 1rem;
-  border-bottom: 1px solid var(--line);
-}
-
-.switcher-title {
-  min-width: 0;
-  display: grid;
-  gap: 0.1rem;
-}
-
-.switcher-root {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 700;
-}
-
-.switcher-open-count {
-  color: var(--muted);
-  font-size: 0.74rem;
-  font-weight: 600;
-}
-
-.switcher-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-}
-
-.switcher-close {
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.switcher-close:hover,
-.switcher-close:focus-visible {
-  color: var(--ink);
-  outline: 0;
-}
-
-.theme-menu {
-  position: relative;
-}
-
-.theme-menu-button:hover,
-.theme-menu-button:focus-visible,
-.theme-menu-button[aria-expanded="true"] {
-  border-color: var(--figure-button-line);
-  background: var(--accent-weak);
-  color: var(--ink);
-  outline: 0;
-}
-
-.switcher-list {
-  max-height: 29rem;
-  overflow: auto;
-  padding: 0.4rem;
-}
-
-.switcher-group {
-  padding: 0.55rem 0.6rem 0.3rem;
-  color: var(--muted);
-  font-size: 0.76rem;
-  font-weight: 700;
-  text-transform: uppercase;
-}
-
-.doc-option {
-  width: 100%;
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 0.75rem;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  padding: 0.64rem 0.7rem;
-  text-align: left;
-  cursor: pointer;
-}
-
-.doc-option:hover,
-.doc-option.is-current {
-  background: var(--accent-weak);
-}
-
-.doc-option.is-current {
-  border-color: var(--figure-button-line);
-  box-shadow: inset 3px 0 0 var(--accent);
-}
-
-.doc-option-name {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 650;
-}
-
-.doc-option-path {
-  display: block;
-  margin-top: 0.1rem;
-  color: var(--muted);
-  font-size: 0.78rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.doc-current-label {
-  align-self: center;
-  color: var(--accent);
-  font-size: 0.78rem;
-}
-
 .theme-options,
 .rendering-options {
   position: absolute;
@@ -1869,12 +1746,19 @@ button {
   }
 
   .reading-rail {
-    position: static;
+    position: relative;
     height: auto;
     max-height: none;
+    overflow: hidden;
     border-right: 0;
     border-bottom: 1px solid var(--line);
-    padding: 0.5rem 0;
+    padding: 0;
+  }
+
+  .reading-rail .rail-scroll {
+    height: auto;
+    overflow: visible;
+    padding-bottom: 0.5rem;
   }
 
   :root[data-reading-preference="zen"] .reading-rail {
@@ -1884,7 +1768,7 @@ button {
     width: min(var(--zen-rail-max), 86vw);
     height: 100vh;
     max-height: 100vh;
-    overflow: auto;
+    overflow: hidden;
     border-right: 1px solid var(--line);
     border-bottom: 0;
     background: var(--paper);
@@ -1896,6 +1780,16 @@ button {
   :root[data-reading-preference="zen"] .reading-rail.is-expanded {
     width: min(var(--zen-rail-max), 86vw);
     transform: translateX(0);
+  }
+
+  :root[data-reading-preference="zen"] .reading-rail .rail-scroll {
+    height: calc(100vh - 2.6rem);
+    overflow: auto;
+    padding-bottom: 0.5rem;
+  }
+
+  .rail-drop-feedback {
+    inset: 2.6rem 0 0;
   }
 
   :root[data-reading-preference="zen"] .reading-rail.is-expanded .rail-pin-button {
@@ -1940,7 +1834,7 @@ button {
   }
 
   .reading-bar {
-    grid-template-columns: 1fr auto auto;
+    grid-template-columns: 1fr auto;
     grid-template-rows: auto auto 1px;
     gap: 0.28rem 0.65rem;
     justify-content: stretch;
@@ -1969,23 +1863,8 @@ button {
     min-height: 1.86rem;
   }
 
-  .open-docs-button {
-    grid-column: 3;
-    grid-row: 1;
-    align-self: start;
-    margin-top: 0.1rem;
-  }
-
   .reading-progress {
     grid-column: 1 / -1;
-  }
-
-  .switcher-header {
-    align-items: flex-start;
-  }
-
-  .switcher-actions {
-    gap: 0.25rem;
   }
 
   .theme-options {

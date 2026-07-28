@@ -11,4 +11,4 @@
 ## 3. Alignment and Verification
 
 - [x] 3.1 Update product documentation and modified navigation capability deltas.
-- [ ] 3.2 Run complete non-browser/browser verification, strict OpenSpec validation, and a live executable smoke scenario.
+- [x] 3.2 Run complete non-browser/browser verification, strict OpenSpec validation, and a live executable smoke scenario.

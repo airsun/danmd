@@ -2140,6 +2140,7 @@ async function createHistoryBrowserFixture() {
     ""
   ].join("\n"));
   await fs.promises.writeFile(path.join(projectB, "README.md"), "# Project B\n\nCross-project History fixture.\n");
+  await fs.promises.writeFile(path.join(projectB, "b-notes.md"), "# Project B Notes\n\nDistinct Reading restoration fixture.\n");
 
   return {
     root,
@@ -2148,7 +2149,8 @@ async function createHistoryBrowserFixture() {
     projectAGuide: await fs.promises.realpath(path.join(projectA, "guide.md")),
     projectAStale: await fs.promises.realpath(path.join(projectA, "stale.md")),
     projectB: await fs.promises.realpath(projectB),
-    projectBReadme: await fs.promises.realpath(path.join(projectB, "README.md"))
+    projectBReadme: await fs.promises.realpath(path.join(projectB, "README.md")),
+    projectBNotes: await fs.promises.realpath(path.join(projectB, "b-notes.md"))
   };
 }
 
@@ -2397,14 +2399,20 @@ async function verifyHistoryBrowser(browser) {
     fixture.projectBReadme);
     strictAssert.deepEqual((await railPaths(page)).readingPaths, ["README.md"]);
 
+    await openDocument(page, "b-notes.md");
+    await page.waitForFunction((historyPath) =>
+      document.querySelector(".rail-history")?.dataset.historyPath === historyPath,
+    fixture.projectBNotes);
+    strictAssert.deepEqual((await railPaths(page)).readingPaths, ["b-notes.md", "README.md"]);
+
     await page.evaluate((root) => {
       const key = `danmd:v1:${root}`;
       const stored = JSON.parse(localStorage.getItem(key) ?? "{}");
       localStorage.setItem(key, JSON.stringify({
         ...stored,
-        readingList: ["README.md"],
-        openDocs: ["README.md"],
-        activePath: "README.md",
+        readingList: ["b-notes.md", "README.md"],
+        openDocs: ["b-notes.md", "README.md"],
+        activePath: "b-notes.md",
         readingPreference: "standard"
       }));
     }, fixture.projectB);
@@ -2431,7 +2439,9 @@ async function verifyHistoryBrowser(browser) {
     const crossProjectOpenGate = new Promise((resolve) => {
       releaseCrossProjectOpen = resolve;
     });
+    let crossProjectOpenRequests = 0;
     const delayCrossProjectOpen = async (route) => {
+      crossProjectOpenRequests += 1;
       await crossProjectOpenGate;
       await route.continue();
     };
@@ -2439,7 +2449,7 @@ async function verifyHistoryBrowser(browser) {
     const historyBeforeCrossProjectOpen = (await railPaths(page)).historyPaths;
     const originalUrl = page.url();
     const originalPageCount = browserContext.pages().length;
-    const crossProjectReload = page.waitForNavigation({ waitUntil: "domcontentloaded" });
+    let crossProjectReload;
     const crossProjectOpenRequest = page.waitForRequest((request) =>
       new URL(request.url()).pathname === "/api/history/open",
     { timeout: 5000 });
@@ -2448,7 +2458,17 @@ async function verifyHistoryBrowser(browser) {
       await crossProjectOpenRequest;
       strictAssert.deepEqual((await railPaths(page)).historyPaths, historyBeforeCrossProjectOpen);
       strictAssert.equal((await fetchJson(`${baseUrl}/api/context`)).root, fixture.projectA);
-      strictAssert.equal(await page.locator(`[data-history-path="${fixture.projectBReadme}"]`).getAttribute("aria-busy"), "true");
+      const historyLockState = await page.evaluate((openingPath) => ({
+        allDisabled: [...document.querySelectorAll(".rail-history")].every((button) => button.disabled),
+        openingBusy: [...document.querySelectorAll(".rail-history")]
+          .find((button) => button.dataset.historyPath === openingPath)
+          ?.getAttribute("aria-busy") ?? null
+      }), fixture.projectBReadme);
+      await clickHistoryPath(page, fixture.projectBNotes);
+      await page.waitForTimeout(120);
+      strictAssert.equal(crossProjectOpenRequests, 1);
+      strictAssert.deepEqual(historyLockState, { allDisabled: true, openingBusy: "true" });
+      crossProjectReload = page.waitForNavigation({ waitUntil: "domcontentloaded" });
     } finally {
       releaseCrossProjectOpen();
     }
@@ -2464,7 +2484,10 @@ async function verifyHistoryBrowser(browser) {
     strictAssert.equal(browserContext.pages().length, originalPageCount);
     strictAssert.equal((await fetchJson(`${baseUrl}/api/context`)).root, fixture.projectB);
     strictAssert.equal(await page.locator(".rail-history.is-current").count(), 1);
-    strictAssert.deepEqual((await railPaths(page)).readingPaths, ["README.md"]);
+    strictAssert.deepEqual((await railPaths(page)).readingPaths, ["README.md", "b-notes.md"]);
+    strictAssert.deepEqual(await page.evaluate((root) =>
+      JSON.parse(localStorage.getItem(`danmd:v1:${root}`) ?? "{}").readingList,
+    fixture.projectB), ["README.md", "b-notes.md"]);
     strictAssert.equal((await fetchJson(`${baseUrl}/api/history`)).entries[0].path, fixture.projectBReadme);
 
     await clickHistoryPath(page, fixture.projectAStale);
@@ -2492,7 +2515,89 @@ async function verifyHistoryBrowser(browser) {
     strictAssert.equal((await fetchJson(`${baseUrl}/api/context`)).root, fixture.projectA);
     strictAssert.equal(await page.locator(".rail-history.is-current").count(), 1);
     strictAssert.deepEqual((await railPaths(page)).readingPaths, ["README.md", "guide.md"]);
+    strictAssert.deepEqual(await page.evaluate((root) =>
+      JSON.parse(localStorage.getItem(`danmd:v1:${root}`) ?? "{}").readingList,
+    fixture.projectA), ["README.md", "guide.md"]);
     strictAssert.equal((await fetchJson(`${baseUrl}/api/history`)).entries[0].path, fixture.projectAReadme);
+
+    const historyBeforeForbiddenOpen = (await railPaths(page)).historyPaths;
+    const rejectForbiddenHistoryOpen = async (route) => {
+      await route.fulfill({
+        status: 403,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "Synthetic History permission denied" })
+      });
+    };
+    await page.route("**/api/history/open", rejectForbiddenHistoryOpen);
+    await clickHistoryPath(page, fixture.projectBNotes);
+    await page.waitForFunction(() =>
+      document.querySelector(".rail-history-status")?.textContent.includes("Synthetic History permission denied"));
+    await page.unroute("**/api/history/open", rejectForbiddenHistoryOpen);
+    await expectText(page, ".markdown-body h1", "Project A");
+    strictAssert.equal(
+      await page.locator(".rail-doc.is-current [data-doc-path]").getAttribute("data-doc-path"),
+      "README.md"
+    );
+    strictAssert.deepEqual((await railPaths(page)).historyPaths, historyBeforeForbiddenOpen);
+    strictAssert.equal((await fetchJson(`${baseUrl}/api/history`)).entries.some((entry) => entry.path === fixture.projectBNotes), true);
+    strictAssert.equal(await page.locator(".rail-history:disabled").count(), 0);
+
+    let releaseTransientHistoryOpen;
+    const transientHistoryOpenGate = new Promise((resolve) => {
+      releaseTransientHistoryOpen = resolve;
+    });
+    let releaseOverlappingRecord;
+    const overlappingRecordGate = new Promise((resolve) => {
+      releaseOverlappingRecord = resolve;
+    });
+    const rejectTransientHistoryOpen = async (route) => {
+      await transientHistoryOpenGate;
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "Synthetic History service unavailable" })
+      });
+    };
+    const delayOverlappingRecord = async (route) => {
+      await overlappingRecordGate;
+      await route.continue();
+    };
+    await page.route("**/api/history/open", rejectTransientHistoryOpen);
+    await page.route("**/api/history/record", delayOverlappingRecord);
+    try {
+      const transientOpenRequest = page.waitForRequest((request) =>
+        new URL(request.url()).pathname === "/api/history/open",
+      { timeout: 5000 });
+      await clickHistoryPath(page, fixture.projectBNotes);
+      await transientOpenRequest;
+      const overlappingRecordRequest = page.waitForRequest((request) =>
+        new URL(request.url()).pathname === "/api/history/record",
+      { timeout: 5000 });
+      await openDocument(page, "guide.md");
+      await overlappingRecordRequest;
+      releaseTransientHistoryOpen();
+      await page.waitForFunction(() =>
+        document.querySelector(".rail-history-status")?.textContent.includes("Synthetic History service unavailable"));
+      const overlappingRecordResponse = page.waitForResponse((response) =>
+        new URL(response.url()).pathname === "/api/history/record" && response.status() === 200);
+      releaseOverlappingRecord();
+      await overlappingRecordResponse;
+      await page.waitForTimeout(120);
+      await expectText(page, ".rail-history-status", "Synthetic History service unavailable");
+    } finally {
+      releaseTransientHistoryOpen();
+      releaseOverlappingRecord();
+      await page.unroute("**/api/history/open", rejectTransientHistoryOpen);
+      await page.unroute("**/api/history/record", delayOverlappingRecord);
+    }
+    await expectText(page, ".markdown-body h1", "Guide");
+    strictAssert.equal(
+      await page.locator(".rail-doc.is-current [data-doc-path]").getAttribute("data-doc-path"),
+      "guide.md"
+    );
+    strictAssert.equal((await railPaths(page)).historyPaths.includes(fixture.projectBNotes), true);
+    strictAssert.equal((await fetchJson(`${baseUrl}/api/history`)).entries.some((entry) => entry.path === fixture.projectBNotes), true);
+    strictAssert.equal(await page.locator(".rail-history:disabled").count(), 0);
 
     await openDocument(page, "guide.md");
     await page.waitForFunction((historyPath) =>

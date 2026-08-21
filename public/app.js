@@ -45,6 +45,10 @@ const state = {
   historyStatus: null,
   historySyncRun: 0,
   historyRecordQueue: Promise.resolve(),
+  historyOpenRun: 0,
+  historyOpenStatus: null,
+  historyOpenPending: false,
+  historyOpeningPath: null,
   themeMenuOpen: false,
   renderingMenuOpen: false,
   storageKey: "danmd:v1",
@@ -180,31 +184,39 @@ async function loadHistory() {
 }
 
 async function openHistoryEntry(button) {
+  if (state.historyOpenPending) {
+    return;
+  }
+
+  state.historyOpenStatus = null;
+  state.historyStatus = null;
   const contextPath = button.dataset.historyContextPath;
   if (contextPath) {
     await loadDocument(contextPath, { restoreScroll: true });
     return;
   }
 
-  const syncRun = ++state.historySyncRun;
-  state.historyStatus = null;
-  button.disabled = true;
-  button.setAttribute("aria-busy", "true");
+  const historyPath = button.dataset.historyPath;
+  const openRun = ++state.historyOpenRun;
+  state.historyOpenPending = true;
+  state.historyOpeningPath = historyPath;
+  refreshHistorySection();
   try {
-    await postJson("/api/history/open", { path: button.dataset.historyPath });
-    window.location.reload();
+    await postJson("/api/history/open", { path: historyPath });
+    if (openRun === state.historyOpenRun) {
+      window.location.reload();
+    }
   } catch (error) {
-    if (syncRun === state.historySyncRun && error.payload?.entries) {
+    if (openRun !== state.historyOpenRun) {
+      return;
+    }
+    if (error.payload?.entries) {
       state.historyEntries = error.payload.entries;
     }
-    if (syncRun === state.historySyncRun) {
-      state.historyStatus = error.message;
-      refreshHistorySection();
-    }
-    if (button.isConnected) {
-      button.disabled = false;
-      button.removeAttribute("aria-busy");
-    }
+    state.historyOpenStatus = error.message;
+    state.historyOpenPending = false;
+    state.historyOpeningPath = null;
+    refreshHistorySection();
   }
 }
 
@@ -662,8 +674,9 @@ function renderRelatedEntry(file) {
 
 function renderHistoryEntry(entry) {
   const isCurrent = entry.contextPath && entry.contextPath === state.activePath;
+  const isOpening = state.historyOpenPending && entry.path === state.historyOpeningPath;
   return `
-    <button class="rail-history ${isCurrent ? "is-current" : ""}" data-history-path="${escapeAttr(entry.path)}" data-history-context-path="${escapeAttr(entry.contextPath ?? "")}" type="button" title="${escapeAttr(entry.path)}">
+    <button class="rail-history ${isCurrent ? "is-current" : ""}" data-history-path="${escapeAttr(entry.path)}" data-history-context-path="${escapeAttr(entry.contextPath ?? "")}" type="button" title="${escapeAttr(entry.path)}"${state.historyOpenPending ? " disabled" : ""}${isOpening ? ' aria-busy="true"' : ""}>
       <span class="rail-doc-icon">${renderRailFileIcon()}</span>
       <span class="rail-doc-text">
         <span class="rail-doc-name">${escapeHtml(entry.name)}</span>
@@ -678,15 +691,16 @@ function renderHistoryEntry(entry) {
 
 function renderHistorySection() {
   const entries = state.historyEntries;
+  const status = state.historyOpenStatus ?? state.historyStatus;
   return `
     <section class="rail-section" data-rail-section="history">
       <div class="rail-heading">
         <span class="rail-heading-label">History</span>
         <span class="rail-count">${entries.length}</span>
       </div>
-      ${state.historyStatus ? `<div class="rail-history-status" role="status">${escapeHtml(state.historyStatus)}</div>` : ""}
+      ${status ? `<div class="rail-history-status" role="status">${escapeHtml(status)}</div>` : ""}
       <div class="rail-list">
-        ${entries.length ? entries.map(renderHistoryEntry).join("") : state.historyStatus ? "" : `<div class="rail-empty">No recent documents</div>`}
+        ${entries.length ? entries.map(renderHistoryEntry).join("") : status ? "" : `<div class="rail-empty">No recent documents</div>`}
       </div>
     </section>
   `;

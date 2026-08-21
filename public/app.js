@@ -41,6 +41,10 @@ const state = {
   tables: new Map(),
   codes: new Map(),
   readingList: [],
+  historyEntries: [],
+  historyStatus: null,
+  historySyncRun: 0,
+  historyRecordQueue: Promise.resolve(),
   themeMenuOpen: false,
   renderingMenuOpen: false,
   storageKey: "danmd:v1",
@@ -102,6 +106,7 @@ async function boot() {
     state.contextSignature = contextSignature(context);
     state.files = filesPayload.files;
     state.storageKey = `danmd:v1:${context.root}`;
+    loadHistory();
 
     const stored = loadStoredState();
     state.themePreference = normalizeThemePreference(stored.themePreference);
@@ -132,15 +137,77 @@ async function boot() {
   }
 }
 
-async function fetchJson(url) {
-  const response = await fetch(url);
+async function requestJson(url, options = {}) {
+  const response = await fetch(url, options);
   const payload = await response.json();
   if (!response.ok) {
     const error = new Error(payload.error ?? `Request failed: ${url}`);
     error.status = response.status;
+    error.payload = payload;
     throw error;
   }
   return payload;
+}
+
+function fetchJson(url) {
+  return requestJson(url);
+}
+
+function postJson(url, value) {
+  return requestJson(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(value)
+  });
+}
+
+async function loadHistory() {
+  const syncRun = ++state.historySyncRun;
+  try {
+    const payload = await fetchJson("/api/history");
+    if (syncRun !== state.historySyncRun) {
+      return;
+    }
+    state.historyEntries = payload.entries;
+    state.historyStatus = null;
+  } catch (error) {
+    if (syncRun !== state.historySyncRun) {
+      return;
+    }
+    state.historyStatus = `History unavailable: ${error.message}`;
+  }
+  refreshHistorySection();
+}
+
+function queueHistoryRecord(filePath) {
+  state.historyRecordQueue = state.historyRecordQueue
+    .catch(() => {})
+    .then(() => recordHistoryWithRetry(filePath));
+}
+
+async function recordHistoryWithRetry(filePath) {
+  const syncRun = ++state.historySyncRun;
+  let lastError = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const payload = await postJson("/api/history/record", { path: filePath });
+      if (syncRun === state.historySyncRun) {
+        state.historyEntries = payload.entries;
+        state.historyStatus = null;
+        refreshHistorySection();
+      }
+      return;
+    } catch (error) {
+      lastError = error;
+      if (attempt === 0) {
+        await new Promise((resolve) => window.setTimeout(resolve, 150));
+      }
+    }
+  }
+  if (syncRun === state.historySyncRun) {
+    state.historyStatus = `History could not be updated: ${lastError.message}`;
+    refreshHistorySection();
+  }
 }
 
 function pickInitialPath(stored) {
@@ -256,6 +323,9 @@ async function loadDocument(filePath, options = {}) {
   cancelEnhancementWork("idle");
   persistState();
   renderReader();
+  if (!isTransientDocument(filePath)) {
+    queueHistoryRecord(filePath);
+  }
   if (restoreMobileBar) {
     scheduleMobileZenChromeCollapse();
     requestAnimationFrame(() => {
@@ -507,6 +577,7 @@ function renderReadingRail() {
             ${relatedDocs.length ? relatedDocs.map(renderRelatedEntry).join("") : `<div class="rail-empty">No suggestions</div>`}
           </div>
         </section>
+        ${renderHistorySection()}
       </div>
       <div class="rail-drop-feedback" role="status" aria-live="polite">
         <span>${escapeHtml(state.dropError ?? "Drop to open")}</span>
@@ -558,6 +629,54 @@ function renderRelatedEntry(file) {
       </span>
     </button>
   `;
+}
+
+function renderHistoryEntry(entry) {
+  const isCurrent = entry.contextPath && entry.contextPath === state.activePath;
+  return `
+    <button class="rail-history ${isCurrent ? "is-current" : ""}" data-history-path="${escapeAttr(entry.path)}" data-history-context-path="${escapeAttr(entry.contextPath ?? "")}" type="button" title="${escapeAttr(entry.path)}">
+      <span class="rail-doc-icon">${renderRailFileIcon()}</span>
+      <span class="rail-doc-text">
+        <span class="rail-doc-name">${escapeHtml(entry.name)}</span>
+        <span class="rail-history-meta">
+          <span class="rail-doc-path">${escapeHtml(entry.parentPath)}</span>
+          <time class="rail-history-time" datetime="${escapeAttr(entry.openedAt)}">${escapeHtml(formatHistoryTime(entry.openedAt))}</time>
+        </span>
+      </span>
+    </button>
+  `;
+}
+
+function renderHistorySection() {
+  const entries = state.historyEntries;
+  return `
+    <section class="rail-section" data-rail-section="history">
+      <div class="rail-heading">
+        <span class="rail-heading-label">History</span>
+        <span class="rail-count">${entries.length}</span>
+      </div>
+      ${state.historyStatus ? `<div class="rail-history-status" role="status">${escapeHtml(state.historyStatus)}</div>` : ""}
+      <div class="rail-list">
+        ${entries.length ? entries.map(renderHistoryEntry).join("") : state.historyStatus ? "" : `<div class="rail-empty">No recent documents</div>`}
+      </div>
+    </section>
+  `;
+}
+
+function formatHistoryTime(openedAt) {
+  const elapsed = Math.max(0, Date.now() - new Date(openedAt).getTime());
+  if (elapsed < 60_000) return "Just now";
+  if (elapsed < 3_600_000) return `${Math.floor(elapsed / 60_000)}m`;
+  if (elapsed < 86_400_000) return `${Math.floor(elapsed / 3_600_000)}h`;
+  if (elapsed < 604_800_000) return `${Math.floor(elapsed / 86_400_000)}d`;
+  return new Date(openedAt).toISOString().slice(0, 10);
+}
+
+function refreshHistorySection() {
+  const current = document.querySelector("[data-rail-section='history']");
+  if (current) {
+    current.outerHTML = renderHistorySection();
+  }
 }
 
 function relatedDocumentSuggestions() {

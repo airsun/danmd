@@ -386,7 +386,8 @@ button {
 }
 
 .rail-doc-main,
-.rail-related {
+.rail-related,
+.rail-history {
   width: 100%;
   min-width: 0;
   display: flex;
@@ -408,10 +409,66 @@ button {
   padding: 0.56rem 0.72rem;
 }
 
+.rail-history {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  padding: 0.56rem 0.72rem;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.rail-history.is-current {
+  background: var(--accent-weak);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.rail-history .rail-doc-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.rail-history-meta {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.rail-history-time,
+.rail-history-status {
+  color: var(--muted);
+  font-size: 0.68rem;
+}
+
+.rail-history-time {
+  white-space: nowrap;
+}
+
+.rail-history-status {
+  padding: 0 1.07rem 0.55rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.rail-history:disabled,
+.rail-history[aria-busy="true"] {
+  opacity: 0.58;
+  cursor: wait;
+}
+
 .rail-doc-main:hover,
 .rail-doc-main:focus-visible,
 .rail-related:hover,
-.rail-related:focus-visible {
+.rail-related:focus-visible,
+.rail-history:hover,
+.rail-history:focus-visible {
   background: var(--accent-weak);
   outline: 0;
 }

@@ -1871,6 +1871,7 @@ async function verifyBrowser() {
     await desktopContext.close();
     await captureDeepZenAuditScreenshots(browser, baseUrl);
     await verifyRelatedDocsWorkspace(browser, baseUrl, relatedFixture);
+    await verifyHistoryBrowser(browser);
 
     results.push(["pass", "Browser reader, rendering mode, D2 deferred planning, Reading rail, Related Docs, theme preference, Soft Focus, source/copy, error fallback, and mobile fit"]);
   } finally {
@@ -2114,6 +2115,266 @@ async function createRelatedDocsFixture() {
   };
 }
 
+async function createHistoryBrowserFixture() {
+  const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), "danmd-history-browser-"));
+  const projectA = path.join(root, "project-a");
+  const projectB = path.join(root, "project-b");
+  await fs.promises.mkdir(projectA, { recursive: true });
+  await fs.promises.mkdir(projectB, { recursive: true });
+
+  await fs.promises.writeFile(path.join(projectA, "README.md"), "# Project A\n\nHistory fixture default.\n");
+  await fs.promises.writeFile(path.join(projectA, "guide.md"), "# Guide\n\nHistory fixture guide.\n");
+  await fs.promises.writeFile(path.join(projectA, "slow.md"), "# Slow\n\nHistory fixture delayed document.\n");
+  await fs.promises.writeFile(path.join(projectA, "View.tsx"), [
+    "export default function View() {",
+    "  return <main><h1>History View</h1><p>Persistent TSX fixture.</p></main>;",
+    "}",
+    ""
+  ].join("\n"));
+  await fs.promises.writeFile(path.join(projectB, "README.md"), "# Project B\n\nCross-project History fixture.\n");
+
+  return {
+    root,
+    projectA: await fs.promises.realpath(projectA),
+    projectAReadme: await fs.promises.realpath(path.join(projectA, "README.md")),
+    projectB: await fs.promises.realpath(projectB)
+  };
+}
+
+async function verifyHistoryBrowser(browser) {
+  const fixture = await createHistoryBrowserFixture();
+  const context = await createLaunchContext(fixture.projectA);
+  const server = await startVerificationServer({ context, port: 0 });
+  const baseUrl = `http://${server.host}:${server.port}`;
+  const browserContext = await browser.newContext({ viewport: { width: 1280, height: 860 }, colorScheme: "light" });
+  const page = await browserContext.newPage();
+
+  try {
+    await page.goto(baseUrl, { waitUntil: "networkidle" });
+    await page.waitForFunction(() => document.querySelectorAll(".rail-history").length === 1);
+
+    let rail = await railPaths(page);
+    strictAssert.deepEqual(rail.historyNames, ["README.md"]);
+    strictAssert.equal(rail.historyContextPaths[0], "README.md");
+    strictAssert.equal(await page.locator(".rail-history.is-current").count(), 1);
+
+    const initialHistoryState = await page.evaluate(() => ({
+      sectionOrder: [...document.querySelectorAll(".rail-scroll > .rail-section")]
+        .map((section) => section.querySelector(".rail-heading-label")?.textContent.trim()),
+      historyCloseButtons: document.querySelectorAll(".rail-history [data-close-reading-doc]").length,
+      historyTitle: document.querySelector(".rail-history")?.getAttribute("title") ?? "",
+      historyParentPath: document.querySelector(".rail-history .rail-doc-path")?.textContent.trim() ?? "",
+      historyTime: document.querySelector(".rail-history-time")?.textContent.trim() ?? "",
+      currentReadingPaths: [...document.querySelectorAll(".rail-doc.is-current [data-doc-path]")]
+        .map((node) => node.getAttribute("data-doc-path")),
+      currentHistoryPaths: [...document.querySelectorAll(".rail-history.is-current")]
+        .map((node) => node.getAttribute("data-history-context-path"))
+    }));
+    strictAssert.deepEqual(initialHistoryState.sectionOrder, ["Reading", "Related", "History"]);
+    strictAssert.equal(initialHistoryState.historyCloseButtons, 0);
+    strictAssert.equal(initialHistoryState.historyTitle, fixture.projectAReadme);
+    assert(initialHistoryState.historyParentPath.length > 0, "History row shows a parent path");
+    assert(initialHistoryState.historyTime.length > 0, "History row shows a relative time");
+    assert(initialHistoryState.currentReadingPaths.includes("README.md"), "current document remains visible in Reading");
+    assert(initialHistoryState.currentHistoryPaths.includes("README.md"), "current document is visible in History simultaneously");
+
+    await page.click(".rail-related[data-doc-path='guide.md']");
+    await waitForDocPath(page, "guide.md");
+    await page.waitForFunction(() => document.querySelector(".rail-history .rail-doc-name")?.textContent.trim() === "guide.md");
+
+    rail = await railPaths(page);
+    strictAssert.deepEqual(rail.historyNames.slice(0, 2), ["guide.md", "README.md"]);
+    strictAssert.equal(rail.readingPaths.includes("guide.md"), true);
+    strictAssert.equal(await page.locator(".rail-history.is-current").count(), 1);
+
+    await closeReadingEntry(page, "guide.md");
+    strictAssert.equal(await page.locator(".rail-history").filter({ hasText: "guide.md" }).count(), 1);
+
+    await page.waitForFunction(() => document.querySelector(".rail-history .rail-doc-name")?.textContent.trim() === "README.md");
+    const droppedName = "history-temporary.md";
+    await dropSupportedFileOnRail(page, [{
+      name: droppedName,
+      type: "text/markdown",
+      content: "# Temporary History Exclusion\n\nThis browser-local document must not be recorded.\n"
+    }]);
+    await expectText(page, ".markdown-body h1", "Temporary History Exclusion");
+    const droppedPath = await page.locator(".rail-doc.is-current [data-doc-path]").getAttribute("data-doc-path");
+    const historyAfterDrop = (await fetchJson(`${baseUrl}/api/history`)).entries;
+    assert(!historyAfterDrop.some((entry) => entry.path.includes(droppedName) || entry.name.includes(droppedName)), "temporary drop never enters canonical History");
+    rail = await railPaths(page);
+    assert(!rail.historyNames.some((name) => name.includes(droppedName)), "temporary drop never enters displayed History names");
+    assert(!rail.historyPaths.some((historyPath) => historyPath.includes(droppedName)), "temporary drop never enters displayed canonical History paths");
+    await closeReadingEntry(page, droppedPath);
+    await page.waitForFunction(() => document.querySelector(".rail-history .rail-doc-name")?.textContent.trim() === "README.md");
+
+    let retryRecordAttempts = 0;
+    const failFirstRecord = async (route) => {
+      retryRecordAttempts += 1;
+      if (retryRecordAttempts === 1) {
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "Synthetic first record failure" })
+        });
+        return;
+      }
+      await route.continue();
+    };
+    await page.route("**/api/history/record", failFirstRecord);
+    await openDocument(page, "View.tsx");
+    await page.waitForFunction(() => document.querySelector(".rail-history .rail-doc-name")?.textContent.trim() === "View.tsx");
+    await page.unroute("**/api/history/record", failFirstRecord);
+    strictAssert.equal(retryRecordAttempts, 2);
+    const historyAfterRetry = (await fetchJson(`${baseUrl}/api/history`)).entries;
+    strictAssert.equal(historyAfterRetry.filter((entry) => entry.name === "View.tsx").length, 1);
+
+    let failedRecordAttempts = 0;
+    const failBothRecords = async (route) => {
+      failedRecordAttempts += 1;
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "Synthetic persistent record failure" })
+      });
+    };
+    await page.route("**/api/history/record", failBothRecords);
+    await openDocument(page, "slow.md");
+    await page.waitForFunction(() => document.querySelector(".rail-history-status")?.textContent.includes("History could not be updated"));
+    strictAssert.equal(failedRecordAttempts, 2);
+    await expectText(page, ".markdown-body h1", "Slow");
+    assert(await page.locator(".rail-doc-main[data-doc-path='README.md']").isEnabled(), "reader navigation remains usable after History record failure");
+    assert(!(await fetchJson(`${baseUrl}/api/history`)).entries.some((entry) => entry.name === "slow.md"), "failed persistent record does not create a History entry");
+    await page.unroute("**/api/history/record", failBothRecords);
+    await page.click(".rail-doc-main[data-doc-path='README.md']");
+    await waitForDocPath(page, "README.md");
+    await page.waitForFunction(() => document.querySelector(".rail-history .rail-doc-name")?.textContent.trim() === "README.md");
+
+    const unavailableContext = await browser.newContext({ viewport: { width: 1100, height: 760 }, colorScheme: "light" });
+    const unavailablePage = await unavailableContext.newPage();
+    let releaseInitialRecord;
+    const initialRecordGate = new Promise((resolve) => {
+      releaseInitialRecord = resolve;
+    });
+    let initialRecordSeen;
+    const initialRecordStarted = new Promise((resolve) => {
+      initialRecordSeen = resolve;
+    });
+    const failInitialHistoryGet = async (route) => {
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "Synthetic initial History failure" })
+      });
+    };
+    const delayInitialRecord = async (route) => {
+      initialRecordSeen();
+      await initialRecordGate;
+      await route.continue();
+    };
+    await unavailablePage.route("**/api/history", failInitialHistoryGet);
+    await unavailablePage.route("**/api/history/record", delayInitialRecord);
+    await unavailablePage.goto(baseUrl, { waitUntil: "domcontentloaded" });
+    await initialRecordStarted;
+    await expectText(unavailablePage, ".markdown-body h1", "Project A");
+    assert(await unavailablePage.locator(".rail-doc").count() > 0, "initial History GET failure leaves Reading rendered");
+    assert(await unavailablePage.locator(".rail-related").count() > 0, "initial History GET failure leaves Related rendered");
+    await expectText(unavailablePage, ".rail-history-status", "History unavailable: Synthetic initial History failure");
+    releaseInitialRecord();
+    await unavailablePage.unroute("**/api/history", failInitialHistoryGet);
+    await unavailablePage.unroute("**/api/history/record", delayInitialRecord);
+    await unavailablePage.reload({ waitUntil: "networkidle" });
+    await unavailablePage.waitForFunction(() => document.querySelectorAll(".rail-history").length > 0);
+    strictAssert.equal(await unavailablePage.locator(".rail-history-status").count(), 0);
+    await unavailablePage.close();
+    await unavailableContext.close();
+
+    let releaseSlowResponse;
+    const slowResponseGate = new Promise((resolve) => {
+      releaseSlowResponse = resolve;
+    });
+    let slowRequestSeen;
+    const slowRequestStarted = new Promise((resolve) => {
+      slowRequestSeen = resolve;
+    });
+    const delaySlowDocument = async (route) => {
+      slowRequestSeen();
+      await slowResponseGate;
+      await route.continue();
+    };
+    await page.route("**/api/file?path=slow.md", delaySlowDocument);
+    await page.click(".rail-doc-main[data-doc-path='slow.md']");
+    await slowRequestStarted;
+    await page.click(".rail-related[data-doc-path='guide.md']");
+    await waitForDocPath(page, "guide.md");
+    await page.waitForFunction(() => document.querySelector(".rail-history .rail-doc-name")?.textContent.trim() === "guide.md");
+    const slowResponse = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === "/api/file" && url.searchParams.get("path") === "slow.md";
+    });
+    releaseSlowResponse();
+    await slowResponse;
+    await page.unroute("**/api/file?path=slow.md", delaySlowDocument);
+    const historyAfterLatestLoad = (await fetchJson(`${baseUrl}/api/history`)).entries;
+    strictAssert.equal(historyAfterLatestLoad[0].name, "guide.md");
+    assert(!historyAfterLatestLoad.some((entry) => entry.name === "slow.md"), "superseded slow load never enters History");
+
+    let releaseTargetedRecord;
+    const targetedRecordGate = new Promise((resolve) => {
+      releaseTargetedRecord = resolve;
+    });
+    let targetedRecordSeen;
+    const targetedRecordStarted = new Promise((resolve) => {
+      targetedRecordSeen = resolve;
+    });
+    const delayTargetedRecord = async (route) => {
+      targetedRecordSeen();
+      await targetedRecordGate;
+      await route.continue();
+    };
+    await page.route("**/api/history/record", delayTargetedRecord);
+    await page.click(".rail-doc-main[data-doc-path='README.md']");
+    await waitForDocPath(page, "README.md");
+    await targetedRecordStarted;
+    const renderedBody = await page.$("#markdown-body");
+    assert(renderedBody, "targeted History refresh captures the rendered Markdown body");
+    const chromeBeforeHistoryRefresh = await page.evaluate(() => ({
+      zenChromeExposure: document.documentElement.dataset.zenChromeExposure,
+      mobileRailOpen: document.documentElement.dataset.mobileRailOpen,
+      railScrollTop: document.querySelector(".rail-scroll")?.scrollTop ?? 0
+    }));
+    releaseTargetedRecord();
+    await page.waitForFunction(() => document.querySelector(".rail-history .rail-doc-name")?.textContent.trim() === "README.md");
+    await page.unroute("**/api/history/record", delayTargetedRecord);
+    assert(await renderedBody.evaluate((node) => node.isConnected && node === document.querySelector("#markdown-body")), "History refresh preserves the exact rendered Markdown body node");
+    assert(!(await fetchJson(`${baseUrl}/api/history`)).entries.some((entry) => entry.name === "slow.md"), "superseded slow load remains absent after the next queued record completes");
+    strictAssert.deepEqual(await page.evaluate(() => ({
+      zenChromeExposure: document.documentElement.dataset.zenChromeExposure,
+      mobileRailOpen: document.documentElement.dataset.mobileRailOpen,
+      railScrollTop: document.querySelector(".rail-scroll")?.scrollTop ?? 0
+    })), chromeBeforeHistoryRefresh);
+
+    await page.waitForFunction(() => document.querySelectorAll(".rail-history").length >= 3);
+    await page.locator("[data-rail-section='history']").scrollIntoViewIfNeeded();
+    const visibleHistoryRows = await page.evaluate(() => {
+      const scroll = document.querySelector(".rail-scroll").getBoundingClientRect();
+      return [...document.querySelectorAll(".rail-history")]
+        .filter((row) => {
+          const rect = row.getBoundingClientRect();
+          return rect.bottom > scroll.top && rect.top < scroll.bottom;
+        }).length;
+    });
+    assert(visibleHistoryRows >= 3, `desktop History capture shows at least three rows (${visibleHistoryRows})`);
+    await page.screenshot({ path: "/tmp/danmd-history-desktop.png", fullPage: false });
+
+    results.push(["pass", "History rail same-context recording, retry isolation, latest-load ordering, and targeted refresh"]);
+  } finally {
+    await page.close();
+    await browserContext.close();
+    await server.close();
+    await fs.promises.rm(fixture.root, { recursive: true, force: true });
+  }
+}
+
 async function verifyRelatedDocsWorkspace(browser, baseUrl, fixture) {
   const relatedContext = await browser.newContext({ viewport: { width: 1280, height: 860 }, colorScheme: "light" });
   const page = await relatedContext.newPage();
@@ -2247,7 +2508,13 @@ async function railPaths(page) {
     readingPaths: [...document.querySelectorAll(".rail-doc [data-doc-path]")]
       .map((node) => node.getAttribute("data-doc-path")),
     relatedPaths: [...document.querySelectorAll(".rail-related[data-doc-path]")]
-      .map((node) => node.getAttribute("data-doc-path"))
+      .map((node) => node.getAttribute("data-doc-path")),
+    historyNames: [...document.querySelectorAll(".rail-history .rail-doc-name")]
+      .map((node) => node.textContent.trim()),
+    historyPaths: [...document.querySelectorAll(".rail-history[data-history-path]")]
+      .map((node) => node.getAttribute("data-history-path")),
+    historyContextPaths: [...document.querySelectorAll(".rail-history[data-history-context-path]")]
+      .map((node) => node.getAttribute("data-history-context-path"))
   }));
 }
 

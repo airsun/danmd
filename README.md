@@ -6,6 +6,8 @@ It starts from the command line, opens in your browser, keeps the current docume
 
 `danmd` runs as a single local background instance. Running the command again reuses the same service, points it at the new file or directory, prints the current service address, and returns to the shell.
 
+The Reading rail keeps each project's active Reading set and a user-global, newest-first History of the 30 most recently opened persistent documents. History survives service restarts, reopens files from other projects in the same page and service, and is stored locally at `~/.danmd/history.json`.
+
 ## Try The Product Demo
 
 ```bash
@@ -23,7 +25,9 @@ Use it like a small real docs set:
 
 - Open `README.md` and read normally.
 - Switch to `architecture.md` from the left Reading rail.
-- Drag one Markdown or TSX file from Finder onto the visible Reading rail to open it for this page session.
+- Return to `README.md`, then reopen `architecture.md` from History.
+- Close `architecture.md` from Reading and confirm it remains in History.
+- Drag one Markdown or TSX file from Finder onto the visible Reading rail; drag-open temporary files are session-only and excluded from History.
 - Hover a Mermaid figure and click `Focus`.
 - Use `Readable`, zoom, `Overview`, and `Source`.
 - Press `Esc` to return to the original reading position.

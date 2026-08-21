@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { shouldOpenBrowser } from "../src/cli.mjs";
 import { createLaunchContext, listContextDocumentFiles, listMarkdownFiles, listDocumentFiles } from "../src/files.mjs";
 import { startServer } from "../src/server.mjs";
+import { verifyHistoryStore } from "./verify-history.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(__dirname, "..");
@@ -17,6 +18,7 @@ const args = new Set(process.argv.slice(2));
 const results = [];
 
 async function main() {
+  results.push(["pass", await verifyHistoryStore()]);
   await verifyServerApi();
   await verifyCliSingleInstance();
 

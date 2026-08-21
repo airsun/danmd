@@ -101,6 +101,7 @@ export function createHistoryStore({
     const paths = new Set();
     const sequences = new Set();
     let precedingSequence = Infinity;
+    let highestSequence = 0;
     for (const entry of snapshot.entries) {
       if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
         throw new Error("Invalid history snapshot");
@@ -108,7 +109,7 @@ export function createHistoryStore({
       if (typeof entry.path !== "string" || !path.isAbsolute(entry.path) || paths.has(entry.path)) {
         throw new Error("Invalid history snapshot");
       }
-      if (typeof entry.openedAt !== "string" || Number.isNaN(Date.parse(entry.openedAt))) {
+      if (!isCanonicalIsoTimestamp(entry.openedAt)) {
         throw new Error("Invalid history snapshot");
       }
       if (!Number.isInteger(entry.sequence) || entry.sequence < 1 || sequences.has(entry.sequence) || entry.sequence >= precedingSequence) {
@@ -117,6 +118,10 @@ export function createHistoryStore({
       paths.add(entry.path);
       sequences.add(entry.sequence);
       precedingSequence = entry.sequence;
+      highestSequence = Math.max(highestSequence, entry.sequence);
+    }
+    if (snapshot.nextSequence <= highestSequence) {
+      throw new Error("Invalid history snapshot");
     }
 
     return {
@@ -150,7 +155,20 @@ export function createHistoryStore({
   }
 
   async function preserveCorruptFile() {
-    await fileSystem.rename(historyPath, path.join(stateDir, `history.corrupt-${Date.now()}.json`));
+    let timestamp = Date.now();
+    while (true) {
+      const corruptPath = path.join(stateDir, `history.corrupt-${timestamp}.json`);
+      try {
+        await fileSystem.access(corruptPath);
+        timestamp += 1;
+      } catch (error) {
+        if (error.code !== "ENOENT") {
+          throw error;
+        }
+        await fileSystem.rename(historyPath, corruptPath);
+        return;
+      }
+    }
   }
 }
 
@@ -159,7 +177,19 @@ function emptySnapshot() {
 }
 
 function cloneEntries(entries) {
-  return entries.map((entry) => ({ ...entry }));
+  return entries.map((entry) => ({
+    path: entry.path,
+    openedAt: entry.openedAt,
+    sequence: entry.sequence
+  }));
+}
+
+function isCanonicalIsoTimestamp(value) {
+  if (typeof value !== "string") {
+    return false;
+  }
+  const timestamp = new Date(value);
+  return !Number.isNaN(timestamp.valueOf()) && timestamp.toISOString() === value;
 }
 
 class UnsupportedHistoryVersionError extends Error {

@@ -13,6 +13,9 @@ export async function verifyHistoryStore() {
     await verifyCanonicalSymlinkDeduplication(root);
     await verifyConcurrentRecords(root);
     await verifyCorruptSnapshotRecovery(root);
+    await verifySequenceAndTimestampValidation(root);
+    await verifyLoadedEntryFieldNormalization(root);
+    await verifyCorruptBackupCollisionRecovery(root);
     await verifyUnsupportedVersionPreservation(root);
     await verifyAtomicRenameFailure(root);
     await verifySnapshotShapeAndCloning(root);
@@ -146,11 +149,102 @@ async function verifyCorruptSnapshotRecovery(root) {
   assert.equal(names.some((name) => /^history\.corrupt-\d+\.json$/.test(name)), true);
   await assert.rejects(fs.access(historyPath));
 
-  await fs.writeFile(historyPath, JSON.stringify({ version: 1, nextSequence: 0, entries: [] }));
-  const invalidShapeStore = createHistoryStore({ stateDir });
+  const invalidShapeStateDir = path.join(root, "corrupt-shape-state");
+  await fs.mkdir(invalidShapeStateDir);
+  await fs.writeFile(path.join(invalidShapeStateDir, "history.json"), JSON.stringify({ version: 1, nextSequence: 0, entries: [] }));
+  const invalidShapeStore = createHistoryStore({ stateDir: invalidShapeStateDir });
   assert.deepEqual(await invalidShapeStore.list(), []);
-  const recoveredNames = await fs.readdir(stateDir);
-  assert.equal(recoveredNames.filter((name) => /^history\.corrupt-\d+\.json$/.test(name)).length >= 2, true);
+  assert.equal((await fs.readdir(invalidShapeStateDir)).some((name) => /^history\.corrupt-\d+\.json$/.test(name)), true);
+}
+
+async function verifySequenceAndTimestampValidation(root) {
+  const sequenceStateDir = path.join(root, "sequence-validation-state");
+  const sequenceDocsDir = path.join(root, "sequence-validation-docs");
+  await fs.mkdir(sequenceStateDir);
+  await fs.mkdir(sequenceDocsDir);
+  const sequenceDocument = path.join(sequenceDocsDir, "sequence.md");
+  await fs.writeFile(sequenceDocument, "# Sequence\n");
+  await fs.writeFile(path.join(sequenceStateDir, "history.json"), JSON.stringify({
+    version: 1,
+    nextSequence: 2,
+    entries: [{
+      path: sequenceDocument,
+      openedAt: "2026-08-21T07:00:00.000Z",
+      sequence: 3
+    }]
+  }));
+
+  assert.deepEqual(await createHistoryStore({ stateDir: sequenceStateDir }).list(), []);
+  assert.equal((await fs.readdir(sequenceStateDir)).some((name) => /^history\.corrupt-\d+\.json$/.test(name)), true);
+
+  const timestampStateDir = path.join(root, "timestamp-validation-state");
+  const timestampDocsDir = path.join(root, "timestamp-validation-docs");
+  await fs.mkdir(timestampStateDir);
+  await fs.mkdir(timestampDocsDir);
+  const timestampDocument = path.join(timestampDocsDir, "timestamp.md");
+  await fs.writeFile(timestampDocument, "# Timestamp\n");
+  await fs.writeFile(path.join(timestampStateDir, "history.json"), JSON.stringify({
+    version: 1,
+    nextSequence: 2,
+    entries: [{
+      path: timestampDocument,
+      openedAt: "August 21, 2026 07:00:00 UTC",
+      sequence: 1
+    }]
+  }));
+
+  assert.deepEqual(await createHistoryStore({ stateDir: timestampStateDir }).list(), []);
+  assert.equal((await fs.readdir(timestampStateDir)).some((name) => /^history\.corrupt-\d+\.json$/.test(name)), true);
+}
+
+async function verifyLoadedEntryFieldNormalization(root) {
+  const stateDir = path.join(root, "normalization-state");
+  const docsDir = path.join(root, "normalization-docs");
+  await fs.mkdir(stateDir);
+  await fs.mkdir(docsDir);
+  const first = path.join(docsDir, "first.md");
+  const second = path.join(docsDir, "second.md");
+  await fs.writeFile(first, "# First\n");
+  await fs.writeFile(second, "# Second\n");
+  await fs.writeFile(path.join(stateDir, "history.json"), JSON.stringify({
+    version: 1,
+    nextSequence: 2,
+    entries: [{
+      path: first,
+      openedAt: "2026-08-21T07:00:00.000Z",
+      sequence: 1,
+      untrusted: "must not persist"
+    }]
+  }));
+
+  const store = createHistoryStore({ stateDir });
+  assert.deepEqual(Object.keys((await store.list())[0]).sort(), ["openedAt", "path", "sequence"]);
+  await store.record(second);
+  const persisted = JSON.parse(await fs.readFile(path.join(stateDir, "history.json"), "utf8"));
+  assert.equal(persisted.entries.every((entry) => Object.keys(entry).length === 3), true);
+  assert.equal(persisted.entries.some((entry) => Object.hasOwn(entry, "untrusted")), false);
+}
+
+async function verifyCorruptBackupCollisionRecovery(root) {
+  const stateDir = path.join(root, "collision-state");
+  const historyPath = path.join(stateDir, "history.json");
+  const originalDateNow = Date.now;
+  await fs.mkdir(stateDir);
+
+  try {
+    Date.now = () => 1_777_777_777_777;
+    await fs.writeFile(historyPath, "{ first malformed snapshot");
+    assert.deepEqual(await createHistoryStore({ stateDir }).list(), []);
+    await fs.writeFile(historyPath, "{ second malformed snapshot");
+    assert.deepEqual(await createHistoryStore({ stateDir }).list(), []);
+  } finally {
+    Date.now = originalDateNow;
+  }
+
+  assert.deepEqual(
+    (await fs.readdir(stateDir)).filter((name) => /^history\.corrupt-\d+\.json$/.test(name)).sort(),
+    ["history.corrupt-1777777777777.json", "history.corrupt-1777777777778.json"]
+  );
 }
 
 async function verifyUnsupportedVersionPreservation(root) {

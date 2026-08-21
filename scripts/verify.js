@@ -1,11 +1,13 @@
 import { createRequire } from "node:module";
 import { spawn } from "node:child_process";
+import strictAssert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { shouldOpenBrowser } from "../src/cli.mjs";
 import { createLaunchContext, listContextDocumentFiles, listMarkdownFiles, listDocumentFiles } from "../src/files.mjs";
+import { createHistoryStore } from "../src/history.mjs";
 import { startServer } from "../src/server.mjs";
 import { verifyHistoryStore } from "./verify-history.mjs";
 
@@ -20,6 +22,7 @@ const results = [];
 async function main() {
   results.push(["pass", await verifyHistoryStore()]);
   await verifyServerApi();
+  await verifyHistoryServerApi();
   await verifyCliSingleInstance();
 
   if (args.has("--browser")) {
@@ -81,7 +84,7 @@ async function verifyCliSingleInstance() {
 
 async function verifyServerApi() {
   const context = await createLaunchContext(fixtureRoot);
-  const server = await startServer({ context, port: 0 });
+  const server = await startVerificationServer({ context, port: 0 });
   const baseUrl = `http://${server.host}:${server.port}`;
 
   try {
@@ -205,7 +208,7 @@ async function verifyServerApi() {
     await fs.promises.chmod(restrictedRoot, 0o300);
     const restrictedContext = await createLaunchContext(restrictedFile);
     assertEqual(restrictedContext.mode, "file", "restricted directory file launch mode");
-    restrictedServer = await startServer({ context: restrictedContext, port: 0 });
+    restrictedServer = await startVerificationServer({ context: restrictedContext, port: 0 });
     const restrictedUrl = `http://${restrictedServer.host}:${restrictedServer.port}`;
     const restrictedFiles = await fetchJson(`${restrictedUrl}/api/files`);
     assertEqual(restrictedFiles.files.length, 1, "file mode falls back to explicit document when directory scan is denied");
@@ -246,6 +249,142 @@ async function verifyServerApi() {
     results.push(["pass", "Product demo workspace launch context"]);
 }
 
+async function verifyHistoryServerApi() {
+  const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), "danmd-history-api-"));
+  const projectA = path.join(root, "project-a");
+  const projectB = path.join(root, "project-b");
+  const stateDir = path.join(root, "state");
+  await fs.promises.mkdir(projectA);
+  await fs.promises.mkdir(projectB);
+  await fs.promises.writeFile(path.join(projectA, "README.md"), "# Project A\n");
+  await fs.promises.writeFile(path.join(projectA, "View.tsx"), "export default function View() { return <main>A</main>; }\n");
+  await fs.promises.writeFile(path.join(projectA, "notes.txt"), "unsupported\n");
+  await fs.promises.writeFile(path.join(projectB, "README.md"), "# Project B\n");
+
+  const historyStore = createHistoryStore({ stateDir });
+  const context = await createLaunchContext(projectA);
+  let server = await startServer({ context, port: 0, historyStore });
+  let baseUrl = `http://${server.host}:${server.port}`;
+  const servicePort = server.port;
+  const projectAReadme = path.join(projectA, "README.md");
+  const projectAView = path.join(projectA, "View.tsx");
+  const projectBReadme = path.join(projectB, "README.md");
+  const canonicalProjectB = await fs.promises.realpath(projectB);
+
+  try {
+    strictAssert.deepEqual((await fetchJson(`${baseUrl}/api/history`)).entries, []);
+    const first = await fetchJson(`${baseUrl}/api/history/record`, jsonPost({ path: "README.md" }));
+    strictAssert.equal(first.entries[0].name, "README.md");
+    strictAssert.equal(first.entries[0].contextPath, "README.md");
+    strictAssert.equal(path.isAbsolute(first.entries[0].path), true);
+
+    const source = await fetchJson(`${baseUrl}/api/history/record`, jsonPost({ path: "View.tsx" }));
+    strictAssert.equal(source.entries[0].name, "View.tsx");
+    const storedProjectAView = source.entries[0].path;
+
+    await assertJsonStatus(`${baseUrl}/api/history/record`, jsonPost({ path: projectAReadme }), 400);
+    await assertJsonStatus(`${baseUrl}/api/history/record`, jsonPost({ path: "../project-b/README.md" }), 403);
+    await assertJsonStatus(`${baseUrl}/api/history/record`, jsonPost({ path: "notes.txt" }), 400);
+    await assertJsonStatus(`${baseUrl}/api/history/record`, jsonPost({}), 400);
+    await assertJsonStatus(`${baseUrl}/api/history/open`, jsonPost({}), 400);
+    await assertJsonStatus(`${baseUrl}/api/history`, jsonPost({}), 405);
+    await assertJsonStatus(`${baseUrl}/api/history/record`, { method: "GET" }, 405);
+    await assertJsonStatus(`${baseUrl}/api/history/open`, { method: "GET" }, 405);
+
+    const symlinkPath = path.join(projectA, "linked-project-b.md");
+    try {
+      await fs.promises.symlink(projectBReadme, symlinkPath);
+      await assertJsonStatus(`${baseUrl}/api/history/record`, jsonPost({ path: "linked-project-b.md" }), 403);
+    } catch (error) {
+      if (!["EACCES", "EPERM", "ENOTSUP"].includes(error.code)) {
+        throw error;
+      }
+    }
+
+    await fetchJson(`${baseUrl}/api/open`, jsonPost({ targetPath: projectB }));
+    const projectBHistory = await fetchJson(`${baseUrl}/api/history/record`, jsonPost({ path: "README.md" }));
+    const storedProjectBPath = projectBHistory.entries[0].path;
+    strictAssert.equal(storedProjectBPath, await fs.promises.realpath(projectBReadme));
+    await fetchJson(`${baseUrl}/api/open`, jsonPost({ targetPath: projectA }));
+
+    const opened = await fetchJson(`${baseUrl}/api/history/open`, jsonPost({ path: storedProjectBPath }));
+    strictAssert.equal(server.port, servicePort);
+    strictAssert.equal(opened.context.root, canonicalProjectB);
+    strictAssert.equal((await fetchJson(`${baseUrl}/api/context`)).root, canonicalProjectB);
+    const afterHistoryOpen = await fetchJson(`${baseUrl}/api/history`);
+    strictAssert.equal(afterHistoryOpen.entries.find((entry) => entry.path === storedProjectBPath).contextPath, "README.md");
+
+    const beforeRestart = afterHistoryOpen.entries.map((entry) => ({ path: entry.path, sequence: entry.sequence }));
+    await server.close();
+    server = null;
+    const restartedContext = await createLaunchContext(projectB);
+    server = await startServer({
+      context: restartedContext,
+      port: 0,
+      historyStore: createHistoryStore({ stateDir })
+    });
+    baseUrl = `http://${server.host}:${server.port}`;
+    const afterRestart = (await fetchJson(`${baseUrl}/api/history`)).entries
+      .map((entry) => ({ path: entry.path, sequence: entry.sequence }));
+    strictAssert.deepEqual(afterRestart, beforeRestart);
+
+    await fs.promises.rm(projectAView);
+    const staleBeforeOpen = await fetchJson(`${baseUrl}/api/history`);
+    strictAssert.equal(staleBeforeOpen.entries.some((entry) => entry.path === storedProjectAView), true);
+    const stale = await assertJsonStatus(
+      `${baseUrl}/api/history/open`,
+      jsonPost({ path: storedProjectAView }),
+      404
+    );
+    strictAssert.equal(stale.historyPruned, true);
+    strictAssert.equal(stale.entries.some((entry) => entry.path === storedProjectAView), false);
+
+    await fs.promises.chmod(projectBReadme, 0o000);
+    try {
+      const denied = await assertJsonStatus(
+        `${baseUrl}/api/history/open`,
+        jsonPost({ path: storedProjectBPath }),
+        403
+      );
+      strictAssert.equal(denied.historyPruned, undefined);
+    } finally {
+      await fs.promises.chmod(projectBReadme, 0o600);
+    }
+    const afterDeniedOpen = await fetchJson(`${baseUrl}/api/history`);
+    strictAssert.equal(afterDeniedOpen.entries.some((entry) => entry.path === storedProjectBPath), true);
+
+    const unrecorded = path.join(projectA, "unrecorded.md");
+    await fs.promises.writeFile(unrecorded, "# Unrecorded\n");
+    await assertJsonStatus(`${baseUrl}/api/history/open`, jsonPost({ path: unrecorded }), 403);
+
+    results.push(["pass", "History HTTP API, shared readable-path boundary, persistence, pruning, and retargeting"]);
+  } finally {
+    await server?.close();
+    await fs.promises.chmod(projectBReadme, 0o600).catch(() => {});
+    await fs.promises.rm(root, { recursive: true, force: true });
+  }
+}
+
+async function startVerificationServer(options) {
+  const stateDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "danmd-verify-history-"));
+  try {
+    const started = await startServer({
+      ...options,
+      historyStore: createHistoryStore({ stateDir })
+    });
+    return {
+      ...started,
+      close: async () => {
+        await started.close();
+        await fs.promises.rm(stateDir, { recursive: true, force: true });
+      }
+    };
+  } catch (error) {
+    await fs.promises.rm(stateDir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
 async function assertRejects(fn, expectedMessage, message) {
   try {
     await fn();
@@ -264,7 +403,7 @@ async function verifyBrowser() {
 
   const relatedFixture = await createRelatedDocsFixture();
   const context = await createLaunchContext(demoRoot);
-  const server = await startServer({ context, port: 0 });
+  const server = await startVerificationServer({ context, port: 0 });
   const baseUrl = `http://${server.host}:${server.port}`;
   const browser = await playwright.chromium.launch(browserLaunchOptions());
 
@@ -1811,7 +1950,7 @@ async function verifyTsxPreviewBrowserSmoke() {
   ].join("\n"));
 
   const context = await createLaunchContext(demoRoot);
-  const server = await startServer({ context, port: 0 });
+  const server = await startVerificationServer({ context, port: 0 });
   const baseUrl = `http://${server.host}:${server.port}`;
   const browser = await playwright.chromium.launch(browserLaunchOptions());
 
@@ -2636,6 +2775,21 @@ async function fetchJson(url, options = {}) {
     throw new Error(`${url}: ${body.error ?? response.statusText}`);
   }
   return body;
+}
+
+function jsonPost(value) {
+  return {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(value)
+  };
+}
+
+async function assertJsonStatus(url, options, expectedStatus) {
+  const response = await fetch(url, options);
+  const payload = await response.json();
+  assertEqual(response.status, expectedStatus, `${url} returns ${expectedStatus}`);
+  return payload;
 }
 
 async function fetchText(url) {

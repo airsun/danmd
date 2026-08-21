@@ -457,6 +457,8 @@ button {
   overflow-wrap: anywhere;
 }
 
+.rail-doc-main:disabled,
+.rail-related:disabled,
 .rail-history:disabled,
 .rail-history[aria-busy="true"] {
   opacity: 0.58;

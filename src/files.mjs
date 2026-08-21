@@ -16,10 +16,12 @@ export async function createLaunchContext(targetPath) {
     }
 
     const root = selectFileRoot(targetPath);
+    const canonicalRoot = await fs.realpath(root);
     const defaultDocument = path.relative(root, targetPath).split(path.sep).join("/");
     return {
       mode: "file",
       root,
+      canonicalRoot,
       targetPath,
       defaultDocument,
       displayTarget: path.relative(process.cwd(), targetPath) || targetPath
@@ -28,12 +30,14 @@ export async function createLaunchContext(targetPath) {
 
   if (stat.isDirectory()) {
     const root = targetPath;
+    const canonicalRoot = await fs.realpath(root);
     const files = await listDocumentFiles(root).catch((error) => {
       throw createReadableFileSystemError(error, root);
     });
     return {
       mode: "directory",
       root,
+      canonicalRoot,
       targetPath,
       defaultDocument: selectInitialDocument(files),
       displayTarget: path.relative(process.cwd(), targetPath) || targetPath
@@ -250,23 +254,38 @@ export async function resolveReadableDocumentPath(root, relativePath) {
     throw createHttpError(400, "Only Markdown and TSX files can be read");
   }
 
-  return { relativePath: normalized, absolutePath: absolute, canonicalPath, kind: canonicalKind, stat };
+  return {
+    relativePath: normalized,
+    absolutePath: absolute,
+    canonicalRoot,
+    canonicalPath,
+    kind: canonicalKind,
+    stat
+  };
 }
 
 export async function readDocumentFile(root, relativePath) {
+  return (await readDocumentFileWithMetadata(root, relativePath)).document;
+}
+
+export async function readDocumentFileWithMetadata(root, relativePath) {
   const documentPath = await resolveReadableDocumentPath(root, relativePath);
   const content = await fs.readFile(documentPath.canonicalPath, "utf8");
 
   return {
-    path: documentPath.relativePath,
-    kind: documentPath.kind,
-    language: documentLanguageForPath(documentPath.canonicalPath),
-    content,
-    size: documentPath.stat.size,
-    mtimeMs: documentPath.stat.mtimeMs,
-    title: documentPath.kind === "markdown"
-      ? extractMarkdownTitle(content, relativePath)
-      : extractSourceTitle(relativePath)
+    canonicalRoot: documentPath.canonicalRoot,
+    canonicalPath: documentPath.canonicalPath,
+    document: {
+      path: documentPath.relativePath,
+      kind: documentPath.kind,
+      language: documentLanguageForPath(documentPath.canonicalPath),
+      content,
+      size: documentPath.stat.size,
+      mtimeMs: documentPath.stat.mtimeMs,
+      title: documentPath.kind === "markdown"
+        ? extractMarkdownTitle(content, relativePath)
+        : extractSourceTitle(relativePath)
+    }
   };
 }
 

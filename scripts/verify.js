@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { spawn } from "node:child_process";
 import strictAssert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,11 +21,21 @@ const args = new Set(process.argv.slice(2));
 const results = [];
 
 async function main() {
-  if (args.has("--history-api")) {
+  if (args.has("--history-security")) {
+    await verifyHistoryHttpBoundary();
+  } else if (args.has("--history-receipt")) {
+    await verifyHistoryReadReceipt();
+  } else if (args.has("--history-browser")) {
+    await verifyHistoryBrowserOnly();
+  } else if (args.has("--history-api")) {
+    await verifyHistoryHttpBoundary();
+    await verifyHistoryReadReceipt();
     await verifyHistoryServerApi();
   } else {
     results.push(["pass", await verifyHistoryStore()]);
     await verifyServerApi();
+    await verifyHistoryHttpBoundary();
+    await verifyHistoryReadReceipt();
     await verifyHistoryServerApi();
     await verifyCliSingleInstance();
 
@@ -40,6 +51,19 @@ async function main() {
   for (const [status, message] of results) {
     const label = status === "pass" ? "PASS" : status === "skip" ? "SKIP" : "FAIL";
     console.log(`${label} ${message}`);
+  }
+}
+
+async function verifyHistoryBrowserOnly() {
+  const playwright = await loadPlaywright();
+  if (!playwright) {
+    throw new Error("Playwright is required for --history-browser verification");
+  }
+  const browser = await playwright.chromium.launch(browserLaunchOptions());
+  try {
+    await verifyHistoryBrowser(browser);
+  } finally {
+    await browser.close();
   }
 }
 
@@ -110,6 +134,7 @@ async function verifyServerApi() {
     assertEqual(readme.kind, "markdown", "Markdown file payload is marked as markdown");
     assertEqual(readme.language, "markdown", "Markdown file payload reports markdown language");
     assert(readme.content.includes("```mermaid"), "file API returns Markdown content");
+    assert(typeof readme.readReceipt === "string" && readme.readReceipt.length >= 16, "successful file reads return an opaque History receipt");
 
     const tables = await fetchJson(`${baseUrl}/api/file?path=tables.md`);
     assert(tables.content.includes("| Route | Current Status |"), "file API returns table fixture content");
@@ -253,6 +278,198 @@ async function verifyServerApi() {
     results.push(["pass", "Product demo workspace launch context"]);
 }
 
+async function verifyHistoryHttpBoundary() {
+  const context = await createLaunchContext(fixtureRoot);
+  const server = await startVerificationServer({ context, port: 0 });
+  const baseUrl = `http://${server.host}:${server.port}`;
+
+  try {
+    const filePayload = await fetchJson(`${baseUrl}/api/file?path=README.md`);
+    const receipt = filePayload.readReceipt ?? "missing-read-receipt";
+    const sameOriginHeaders = {
+      "content-type": "application/json",
+      origin: baseUrl,
+      "sec-fetch-site": "same-origin"
+    };
+    const body = JSON.stringify({ receipt });
+    const canonicalReadme = await fs.promises.realpath(path.join(fixtureRoot, "README.md"));
+    const openBody = JSON.stringify({ path: canonicalReadme });
+
+    await verifyIndependentCases([
+      ["hostile Host is rejected", async () => {
+        const response = await rawJsonRequest(`${baseUrl}/api/health`, {
+          headers: { host: `attacker.example:${server.port}` }
+        });
+        assertEqual(response.status, 403, "non-loopback Host is rejected before routing");
+      }],
+      ["localhost Host is accepted", async () => {
+        const response = await rawJsonRequest(`${baseUrl}/api/health`, {
+          headers: { host: `localhost:${server.port}` }
+        });
+        assertEqual(response.status, 200, "localhost Host remains available");
+      }],
+      ["127/8 Host is accepted", async () => {
+        const response = await rawJsonRequest(`${baseUrl}/api/health`, {
+          headers: { host: `127.42.7.9:${server.port}` }
+        });
+        assertEqual(response.status, 200, "127/8 Host remains available");
+      }],
+      ["IPv6 loopback Host is accepted", async () => {
+        const response = await rawJsonRequest(`${baseUrl}/api/health`, {
+          headers: { host: `[::1]:${server.port}` }
+        });
+        assertEqual(response.status, 200, "IPv6 loopback Host remains available");
+      }],
+      ["cross-site Origin is rejected", async () => {
+        await assertJsonStatus(`${baseUrl}/api/history/record`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: "http://attacker.example",
+            "sec-fetch-site": "same-origin"
+          },
+          body
+        }, 403);
+      }],
+      ["cross-site fetch metadata is rejected", async () => {
+        await assertJsonStatus(`${baseUrl}/api/history/record`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "sec-fetch-site": "cross-site"
+          },
+          body
+        }, 403);
+      }],
+      ["non-JSON History mutation is rejected", async () => {
+        await assertJsonStatus(`${baseUrl}/api/history/record`, {
+          method: "POST",
+          headers: { "content-type": "text/plain" },
+          body
+        }, 415);
+      }],
+      ["same-origin browser History mutation succeeds", async () => {
+        await assertJsonStatus(`${baseUrl}/api/history/record`, {
+          method: "POST",
+          headers: sameOriginHeaders,
+          body
+        }, 200);
+      }],
+      ["trusted local caller may omit browser origin headers", async () => {
+        await assertJsonStatus(`${baseUrl}/api/history/record`, jsonPost({ receipt }), 200);
+      }],
+      ["cross-site Origin cannot open History", async () => {
+        await assertJsonStatus(`${baseUrl}/api/history/open`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: "http://attacker.example",
+            "sec-fetch-site": "same-origin"
+          },
+          body: openBody
+        }, 403);
+      }],
+      ["cross-site fetch metadata cannot open History", async () => {
+        await assertJsonStatus(`${baseUrl}/api/history/open`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "sec-fetch-site": "cross-site"
+          },
+          body: openBody
+        }, 403);
+      }],
+      ["non-JSON History open is rejected", async () => {
+        await assertJsonStatus(`${baseUrl}/api/history/open`, {
+          method: "POST",
+          headers: { "content-type": "text/plain" },
+          body: openBody
+        }, 415);
+      }],
+      ["same-origin browser History open succeeds", async () => {
+        await assertJsonStatus(`${baseUrl}/api/history/open`, {
+          method: "POST",
+          headers: sameOriginHeaders,
+          body: openBody
+        }, 200);
+      }]
+    ]);
+
+    results.push(["pass", "Loopback Host and same-origin JSON History mutation boundary"]);
+  } finally {
+    await server.close();
+  }
+}
+
+async function verifyHistoryReadReceipt() {
+  const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), "danmd-history-receipt-"));
+  const projectA = path.join(root, "project-a");
+  const projectB = path.join(root, "project-b");
+  await fs.promises.mkdir(projectA);
+  await fs.promises.mkdir(projectB);
+  const projectAReadme = path.join(projectA, "README.md");
+  const projectBReadme = path.join(projectB, "README.md");
+  await fs.promises.writeFile(projectAReadme, "# Project A\n");
+  await fs.promises.writeFile(projectBReadme, "# Project B\n");
+
+  const context = await createLaunchContext(projectA);
+  const server = await startVerificationServer({ context, port: 0 });
+  const baseUrl = `http://${server.host}:${server.port}`;
+
+  try {
+    const projectAFile = await fetchJson(`${baseUrl}/api/file?path=README.md`);
+    assert(
+      typeof projectAFile.readReceipt === "string" && projectAFile.readReceipt.length >= 16,
+      "successful file read returns an opaque receipt"
+    );
+    await assertJsonStatus(
+      `${baseUrl}/api/history/record`,
+      jsonPost({ path: "README.md" }),
+      400
+    );
+    await assertJsonStatus(
+      `${baseUrl}/api/history/record`,
+      jsonPost({ receipt: "unknown-read-receipt" }),
+      403
+    );
+
+    await fetchJson(`${baseUrl}/api/open`, jsonPost({ targetPath: projectB }));
+    const delayedRecord = await fetchJson(
+      `${baseUrl}/api/history/record`,
+      jsonPost({ receipt: projectAFile.readReceipt })
+    );
+    const canonicalProjectAReadme = await fs.promises.realpath(projectAReadme);
+    strictAssert.equal(delayedRecord.entries[0].path, canonicalProjectAReadme);
+    strictAssert.equal(delayedRecord.entries[0].contextPath, null);
+    strictAssert.equal((await fetchJson(`${baseUrl}/api/context`)).root, projectB);
+
+    const firstSequence = delayedRecord.entries[0].sequence;
+    const retriedRecord = await fetchJson(
+      `${baseUrl}/api/history/record`,
+      jsonPost({ receipt: projectAFile.readReceipt })
+    );
+    strictAssert.equal(retriedRecord.entries[0].sequence, firstSequence);
+    strictAssert.equal(
+      retriedRecord.entries.filter((entry) => entry.path === canonicalProjectAReadme).length,
+      1
+    );
+
+    const projectBFile = await fetchJson(`${baseUrl}/api/file?path=README.md`);
+    strictAssert.notEqual(projectBFile.readReceipt, projectAFile.readReceipt);
+    const projectBRecord = await fetchJson(
+      `${baseUrl}/api/history/record`,
+      jsonPost({ receipt: projectBFile.readReceipt })
+    );
+    strictAssert.equal(projectBRecord.entries[0].path, await fs.promises.realpath(projectBReadme));
+    strictAssert.equal(projectBRecord.entries[0].contextPath, "README.md");
+
+    results.push(["pass", "Context-bound idempotent read receipts survive delayed record after retarget"]);
+  } finally {
+    await server.close();
+    await fs.promises.rm(root, { recursive: true, force: true });
+  }
+}
+
 async function verifyHistoryServerApi() {
   const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), "danmd-history-api-"));
   const projectA = path.join(root, "project-a");
@@ -280,39 +497,39 @@ async function verifyHistoryServerApi() {
 
   try {
     strictAssert.deepEqual((await fetchJson(`${baseUrl}/api/history`)).entries, []);
-    const first = await fetchJson(`${baseUrl}/api/history/record`, jsonPost({ path: "README.md" }));
+    const { history: first } = await readAndRecordHistory(baseUrl, "README.md");
     strictAssert.equal(first.entries[0].name, "README.md");
     strictAssert.equal(first.entries[0].contextPath, "README.md");
     strictAssert.equal(path.isAbsolute(first.entries[0].path), true);
 
-    const dottedDocument = await fetchJson(`${baseUrl}/api/file?path=..draft.md`);
+    const { document: dottedDocument, history: dottedHistory } = await readAndRecordHistory(baseUrl, "..draft.md");
     strictAssert.equal(dottedDocument.title, "Dot Draft");
-    const dottedHistory = await fetchJson(`${baseUrl}/api/history/record`, jsonPost({ path: "..draft.md" }));
     strictAssert.equal(dottedHistory.entries[0].contextPath, "..draft.md");
 
-    const source = await fetchJson(`${baseUrl}/api/history/record`, jsonPost({ path: "View.tsx" }));
+    const { history: source } = await readAndRecordHistory(baseUrl, "View.tsx");
     strictAssert.equal(source.entries[0].name, "View.tsx");
     const storedProjectAView = source.entries[0].path;
-    const identity = await fetchJson(`${baseUrl}/api/history/record`, jsonPost({ path: "Identity.md" }));
+    const { history: identity } = await readAndRecordHistory(baseUrl, "Identity.md");
     const storedProjectAIdentity = identity.entries[0].path;
 
     const unsupportedAlias = path.join(projectA, "unsupported-alias.md");
     try {
       await fs.promises.symlink(path.join(projectA, "notes.txt"), unsupportedAlias);
       await assertJsonStatus(`${baseUrl}/api/file?path=unsupported-alias.md`, {}, 400);
-      await assertJsonStatus(`${baseUrl}/api/history/record`, jsonPost({ path: "unsupported-alias.md" }), 400);
     } catch (error) {
       if (!["EACCES", "EPERM", "ENOTSUP"].includes(error.code)) {
         throw error;
       }
     }
 
-    await assertJsonStatus(`${baseUrl}/api/history/record`, jsonPost({ path: projectAReadme }), 400);
-    await assertJsonStatus(`${baseUrl}/api/history/record`, jsonPost({ path: "../project-b/README.md" }), 403);
-    await assertJsonStatus(`${baseUrl}/api/history/record`, jsonPost({ path: "notes.txt" }), 400);
+    await assertJsonStatus(`${baseUrl}/api/file?path=${encodeURIComponent(projectAReadme)}`, {}, 400);
+    await assertJsonStatus(`${baseUrl}/api/file?path=${encodeURIComponent("../project-b/README.md")}`, {}, 403);
+    await assertJsonStatus(`${baseUrl}/api/file?path=notes.txt`, {}, 400);
+    await assertJsonStatus(`${baseUrl}/api/history/record`, jsonPost({ path: "README.md" }), 400);
     await assertJsonStatus(`${baseUrl}/api/history/record`, jsonPost({}), 400);
     await assertJsonStatus(`${baseUrl}/api/history/open`, jsonPost({}), 400);
-    await assertJsonStatus(`${baseUrl}/api/history/record`, jsonPost({ path: 42 }), 400);
+    await assertJsonStatus(`${baseUrl}/api/history/record`, jsonPost({ receipt: 42 }), 400);
+    await assertJsonStatus(`${baseUrl}/api/history/record`, jsonPost({ receipt: "not-issued" }), 403);
     await assertJsonStatus(`${baseUrl}/api/history/open`, jsonPost({ path: { absolute: projectAReadme } }), 400);
     await assertJsonStatus(`${baseUrl}/api/history`, jsonPost({}), 405);
     await assertJsonStatus(`${baseUrl}/api/history/record`, { method: "GET" }, 405);
@@ -321,7 +538,7 @@ async function verifyHistoryServerApi() {
     const symlinkPath = path.join(projectA, "linked-project-b.md");
     try {
       await fs.promises.symlink(projectBReadme, symlinkPath);
-      await assertJsonStatus(`${baseUrl}/api/history/record`, jsonPost({ path: "linked-project-b.md" }), 403);
+      await assertJsonStatus(`${baseUrl}/api/file?path=linked-project-b.md`, {}, 403);
     } catch (error) {
       if (!["EACCES", "EPERM", "ENOTSUP"].includes(error.code)) {
         throw error;
@@ -350,7 +567,7 @@ async function verifyHistoryServerApi() {
     }
 
     await fetchJson(`${baseUrl}/api/open`, jsonPost({ targetPath: projectB }));
-    const projectBHistory = await fetchJson(`${baseUrl}/api/history/record`, jsonPost({ path: "README.md" }));
+    const { history: projectBHistory } = await readAndRecordHistory(baseUrl, "README.md");
     const storedProjectBPath = projectBHistory.entries[0].path;
     strictAssert.equal(storedProjectBPath, await fs.promises.realpath(projectBReadme));
     await fetchJson(`${baseUrl}/api/open`, jsonPost({ targetPath: projectA }));
@@ -2133,6 +2350,8 @@ async function createHistoryBrowserFixture() {
   ].join("\n"));
   await fs.promises.writeFile(path.join(projectA, "slow.md"), "# Slow\n\nHistory fixture delayed document.\n");
   await fs.promises.writeFile(path.join(projectA, "stale.md"), "# Stale\n\nHistory fixture stale document.\n");
+  await fs.promises.writeFile(path.join(projectA, "same-context-stale.md"), "# Same Context Stale\n\nHistory fixture same-context stale document.\n");
+  await fs.promises.writeFile(path.join(projectA, ".history-hidden.md"), "# Hidden History\n\nHistory fixture hidden persistent document.\n");
   await fs.promises.writeFile(path.join(projectA, "View.tsx"), [
     "export default function View() {",
     "  return <main><h1>History View</h1><p>Persistent TSX fixture.</p></main>;",
@@ -2141,6 +2360,19 @@ async function createHistoryBrowserFixture() {
   ].join("\n"));
   await fs.promises.writeFile(path.join(projectB, "README.md"), "# Project B\n\nCross-project History fixture.\n");
   await fs.promises.writeFile(path.join(projectB, "b-notes.md"), "# Project B Notes\n\nDistinct Reading restoration fixture.\n");
+  await fs.promises.writeFile(path.join(projectB, "guide.md"), "# Project B Guide\n\nSame-name retarget race fixture.\n");
+  await fs.promises.writeFile(path.join(projectB, "slow.md"), "# Project B Slow\n\nSame-name delayed file fixture.\n");
+
+  const projectALink = path.join(root, "project-a-link");
+  let symlinkRoot = null;
+  try {
+    await fs.promises.symlink(projectA, projectALink, process.platform === "win32" ? "junction" : "dir");
+    symlinkRoot = projectALink;
+  } catch (error) {
+    if (!["EACCES", "EPERM", "ENOTSUP"].includes(error.code)) {
+      throw error;
+    }
+  }
 
   return {
     root,
@@ -2148,9 +2380,14 @@ async function createHistoryBrowserFixture() {
     projectAReadme: await fs.promises.realpath(path.join(projectA, "README.md")),
     projectAGuide: await fs.promises.realpath(path.join(projectA, "guide.md")),
     projectAStale: await fs.promises.realpath(path.join(projectA, "stale.md")),
+    projectASameContextStale: await fs.promises.realpath(path.join(projectA, "same-context-stale.md")),
+    projectAHidden: await fs.promises.realpath(path.join(projectA, ".history-hidden.md")),
+    projectALink: symlinkRoot,
     projectB: await fs.promises.realpath(projectB),
     projectBReadme: await fs.promises.realpath(path.join(projectB, "README.md")),
-    projectBNotes: await fs.promises.realpath(path.join(projectB, "b-notes.md"))
+    projectBNotes: await fs.promises.realpath(path.join(projectB, "b-notes.md")),
+    projectBGuide: await fs.promises.realpath(path.join(projectB, "guide.md")),
+    projectBSlow: await fs.promises.realpath(path.join(projectB, "slow.md"))
   };
 }
 
@@ -2221,9 +2458,13 @@ async function verifyHistoryBrowser(browser) {
     await page.waitForFunction(() => document.querySelector(".rail-history .rail-doc-name")?.textContent.trim() === "README.md");
 
     let retryRecordAttempts = 0;
+    let firstAcceptedSequence = null;
     const failFirstRecord = async (route) => {
       retryRecordAttempts += 1;
       if (retryRecordAttempts === 1) {
+        const upstream = await route.fetch();
+        strictAssert.equal(upstream.status(), 200);
+        firstAcceptedSequence = (await upstream.json()).entries[0].sequence;
         await route.fulfill({
           status: 503,
           contentType: "application/json",
@@ -2240,6 +2481,7 @@ async function verifyHistoryBrowser(browser) {
     strictAssert.equal(retryRecordAttempts, 2);
     const historyAfterRetry = (await fetchJson(`${baseUrl}/api/history`)).entries;
     strictAssert.equal(historyAfterRetry.filter((entry) => entry.name === "View.tsx").length, 1);
+    strictAssert.equal(historyAfterRetry.find((entry) => entry.name === "View.tsx").sequence, firstAcceptedSequence);
 
     let failedRecordAttempts = 0;
     const failBothRecords = async (route) => {
@@ -2366,6 +2608,42 @@ async function verifyHistoryBrowser(browser) {
       railScrollTop: document.querySelector(".rail-scroll")?.scrollTop ?? 0
     })), chromeBeforeHistoryRefresh);
 
+    await openDocument(page, "same-context-stale.md");
+    await page.waitForFunction((historyPath) =>
+      document.querySelector(".rail-history")?.dataset.historyPath === historyPath,
+    fixture.projectASameContextStale);
+    await openDocument(page, "README.md");
+    await page.waitForFunction((historyPath) =>
+      document.querySelector(".rail-history")?.dataset.historyPath === historyPath,
+    fixture.projectAReadme);
+    await fs.promises.rm(fixture.projectASameContextStale);
+    let sameContextStaleOpenRequests = 0;
+    const countSameContextStaleOpen = (request) => {
+      if (new URL(request.url()).pathname === "/api/history/open") {
+        sameContextStaleOpenRequests += 1;
+      }
+    };
+    page.on("request", countSameContextStaleOpen);
+    await clickHistoryPath(page, fixture.projectASameContextStale);
+    await page.waitForFunction(() =>
+      document.querySelector(".rail-history-status")?.textContent.includes("History file no longer exists"),
+    null,
+    { timeout: 3000 });
+    page.off("request", countSameContextStaleOpen);
+    await expectText(page, ".markdown-body h1", "Project A");
+    strictAssert.equal(
+      await page.locator(".rail-doc.is-current [data-doc-path]").getAttribute("data-doc-path"),
+      "README.md"
+    );
+    strictAssert.equal(sameContextStaleOpenRequests, 1);
+    strictAssert.equal((await railPaths(page)).historyPaths.includes(fixture.projectASameContextStale), false);
+    strictAssert.equal(
+      (await fetchJson(`${baseUrl}/api/history`)).entries.some((entry) => entry.path === fixture.projectASameContextStale),
+      false
+    );
+    strictAssert.equal((await fetchJson(`${baseUrl}/api/context`)).root, fixture.projectA);
+    strictAssert.equal((await fetchJson(`${baseUrl}/api/health`)).ok, true);
+
     await page.waitForFunction(() => document.querySelectorAll(".rail-history").length >= 3);
     await page.locator("[data-rail-section='history']").scrollIntoViewIfNeeded();
     const visibleHistoryRows = await page.evaluate(() => {
@@ -2435,15 +2713,74 @@ async function verifyHistoryBrowser(browser) {
     fixture.projectAReadme);
     await fs.promises.rm(fixture.projectAStale);
 
+    let releaseRetargetRecord;
+    const retargetRecordGate = new Promise((resolve) => {
+      releaseRetargetRecord = resolve;
+    });
+    let retargetRecordSeen;
+    const retargetRecordStarted = new Promise((resolve) => {
+      retargetRecordSeen = resolve;
+    });
+    const delayRecordAcrossRetarget = async (route) => {
+      const body = route.request().postDataJSON();
+      assert(typeof body.receipt === "string" && !Object.hasOwn(body, "path"), "browser records History with only a read receipt");
+      retargetRecordSeen();
+      await retargetRecordGate;
+      await route.continue();
+    };
+    await page.route("**/api/history/record", delayRecordAcrossRetarget);
+    await openDocument(page, "guide.md");
+    await retargetRecordStarted;
+
+    let releaseRetargetFile;
+    const retargetFileGate = new Promise((resolve) => {
+      releaseRetargetFile = resolve;
+    });
+    let retargetFileSeen;
+    const retargetFileStarted = new Promise((resolve) => {
+      retargetFileSeen = resolve;
+    });
+    const delayFileAcrossRetarget = async (route) => {
+      retargetFileSeen();
+      await retargetFileGate;
+      await route.continue();
+    };
+    await page.route("**/api/file?path=slow.md", delayFileAcrossRetarget);
+    const slowClicked = await page.evaluate(() => {
+      const button = [...document.querySelectorAll(".reading-rail [data-doc-path]")]
+        .find((candidate) => candidate.dataset.docPath === "slow.md");
+      button?.click();
+      return Boolean(button);
+    });
+    assert(slowClicked, "retarget race exposes slow.md in Reading or Related");
+    await retargetFileStarted;
+
+    const projectAContextPayload = await fetchJson(`${baseUrl}/api/context`);
+    const freezeOldBrowserContext = async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(projectAContextPayload)
+      });
+    };
+    await page.route("**/api/context", freezeOldBrowserContext);
+
     let releaseCrossProjectOpen;
     const crossProjectOpenGate = new Promise((resolve) => {
       releaseCrossProjectOpen = resolve;
     });
+    let crossProjectRetargeted;
+    const crossProjectRetargetDone = new Promise((resolve) => {
+      crossProjectRetargeted = resolve;
+    });
     let crossProjectOpenRequests = 0;
     const delayCrossProjectOpen = async (route) => {
       crossProjectOpenRequests += 1;
+      const upstream = await route.fetch();
+      strictAssert.equal(upstream.status(), 200);
+      crossProjectRetargeted();
       await crossProjectOpenGate;
-      await route.continue();
+      await route.fulfill({ response: upstream });
     };
     await page.route("**/api/history/open", delayCrossProjectOpen);
     const historyBeforeCrossProjectOpen = (await railPaths(page)).historyPaths;
@@ -2456,20 +2793,77 @@ async function verifyHistoryBrowser(browser) {
     await clickHistoryPath(page, fixture.projectBReadme);
     try {
       await crossProjectOpenRequest;
+      await crossProjectRetargetDone;
       strictAssert.deepEqual((await railPaths(page)).historyPaths, historyBeforeCrossProjectOpen);
-      strictAssert.equal((await fetchJson(`${baseUrl}/api/context`)).root, fixture.projectA);
+      strictAssert.equal((await fetchJson(`${baseUrl}/api/context`)).root, fixture.projectB);
       const historyLockState = await page.evaluate((openingPath) => ({
-        allDisabled: [...document.querySelectorAll(".rail-history")].every((button) => button.disabled),
+        readingCount: document.querySelectorAll(".rail-doc-main[data-doc-path]").length,
+        relatedCount: document.querySelectorAll(".rail-related[data-doc-path]").length,
+        readingDisabled: [...document.querySelectorAll(".rail-doc-main[data-doc-path]")]
+          .every((button) => button.disabled),
+        relatedDisabled: [...document.querySelectorAll(".rail-related[data-doc-path]")]
+          .every((button) => button.disabled),
+        historyDisabled: [...document.querySelectorAll(".rail-history")]
+          .every((button) => button.disabled),
         openingBusy: [...document.querySelectorAll(".rail-history")]
           .find((button) => button.dataset.historyPath === openingPath)
           ?.getAttribute("aria-busy") ?? null
       }), fixture.projectBReadme);
-      await clickHistoryPath(page, fixture.projectBNotes);
+      assert(historyLockState.readingCount > 0, "exclusive retarget covers a non-empty Reading list");
+      assert(historyLockState.relatedCount > 0, "exclusive retarget covers a non-empty Related list");
+      strictAssert.equal(historyLockState.readingDisabled, true);
+      strictAssert.equal(historyLockState.relatedDisabled, true);
+      strictAssert.equal(historyLockState.historyDisabled, true);
+      strictAssert.equal(historyLockState.openingBusy, "true");
+
+      let blockedNavigationRequests = 0;
+      const countBlockedNavigation = (request) => {
+        const pathname = new URL(request.url()).pathname;
+        if (pathname === "/api/file" || pathname === "/api/history/open") {
+          blockedNavigationRequests += 1;
+        }
+      };
+      page.on("request", countBlockedNavigation);
+      await page.evaluate(() => {
+        document.querySelector(".rail-doc-main[data-doc-path]")?.click();
+        document.querySelector(".rail-related[data-doc-path]")?.click();
+        [...document.querySelectorAll(".rail-history")]
+          .find((button) => !button.hasAttribute("aria-busy"))
+          ?.click();
+      });
       await page.waitForTimeout(120);
+      page.off("request", countBlockedNavigation);
       strictAssert.equal(crossProjectOpenRequests, 1);
-      strictAssert.deepEqual(historyLockState, { allDisabled: true, openingBusy: "true" });
+      strictAssert.equal(blockedNavigationRequests, 0);
+      await expectText(page, ".markdown-body h1", "Guide");
+
+      const delayedRecordResponse = page.waitForResponse((response) =>
+        new URL(response.url()).pathname === "/api/history/record" && response.status() === 200);
+      releaseRetargetRecord();
+      await delayedRecordResponse;
+      const historyAfterDelayedRecord = (await fetchJson(`${baseUrl}/api/history`)).entries;
+      assert(historyAfterDelayedRecord.some((entry) => entry.path === fixture.projectAGuide), "delayed receipt records the project A guide");
+      assert(!historyAfterDelayedRecord.some((entry) => entry.path === fixture.projectBGuide), "delayed receipt is not reinterpreted as the project B guide");
+
+      const delayedFileResponse = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return url.pathname === "/api/file" && url.searchParams.get("path") === "slow.md";
+      });
+      releaseRetargetFile();
+      await delayedFileResponse;
+      await expectText(page, ".markdown-body h1", "Guide");
+      strictAssert.equal(
+        await page.locator(".rail-doc.is-current [data-doc-path]").getAttribute("data-doc-path"),
+        "guide.md"
+      );
+
+      await page.unroute("**/api/context", freezeOldBrowserContext);
+      await page.unroute("**/api/history/record", delayRecordAcrossRetarget);
+      await page.unroute("**/api/file?path=slow.md", delayFileAcrossRetarget);
       crossProjectReload = page.waitForNavigation({ waitUntil: "domcontentloaded" });
     } finally {
+      releaseRetargetRecord();
+      releaseRetargetFile();
       releaseCrossProjectOpen();
     }
     await crossProjectReload;
@@ -2489,6 +2883,32 @@ async function verifyHistoryBrowser(browser) {
       JSON.parse(localStorage.getItem(`danmd:v1:${root}`) ?? "{}").readingList,
     fixture.projectB), ["README.md", "b-notes.md"]);
     strictAssert.equal((await fetchJson(`${baseUrl}/api/history`)).entries[0].path, fixture.projectBReadme);
+    strictAssert.equal((await fetchJson(`${baseUrl}/api/history`)).entries.some((entry) => entry.path === fixture.projectBGuide), false);
+    strictAssert.equal((await fetchJson(`${baseUrl}/api/history`)).entries.some((entry) => entry.path === fixture.projectBSlow), false);
+    const sameNameHistoryRows = await page.evaluate(() =>
+      [...document.querySelectorAll(".rail-history")]
+        .filter((row) => row.querySelector(".rail-doc-name")?.textContent.trim() === "README.md")
+        .map((row) => {
+          const label = row.querySelector(".rail-doc-path");
+          return {
+            title: row.getAttribute("title"),
+            label: label?.textContent.trim() ?? "",
+            labelFits: label ? label.scrollWidth <= label.clientWidth + 1 : false
+          };
+        })
+    );
+    strictAssert.equal(sameNameHistoryRows.length, 2);
+    strictAssert.equal(new Set(sameNameHistoryRows.map((row) => row.label)).size, 2);
+    assert(sameNameHistoryRows.every((row) => !path.isAbsolute(row.label)), "same-name History labels are concise rather than absolute paths");
+    assert(sameNameHistoryRows.every((row) => row.labelFits), "same-name History labels are fully visible in the rail");
+    strictAssert.equal(
+      sameNameHistoryRows.find((row) => row.title === fixture.projectAReadme)?.label.endsWith("project-a"),
+      true
+    );
+    strictAssert.equal(
+      sameNameHistoryRows.find((row) => row.title === fixture.projectBReadme)?.label.endsWith("project-b"),
+      true
+    );
 
     await clickHistoryPath(page, fixture.projectAStale);
     await page.waitForFunction(() => document.querySelector(".rail-history-status")?.textContent.includes("History file no longer exists"));
@@ -2520,6 +2940,56 @@ async function verifyHistoryBrowser(browser) {
     fixture.projectA), ["README.md", "guide.md"]);
     strictAssert.equal((await fetchJson(`${baseUrl}/api/history`)).entries[0].path, fixture.projectAReadme);
 
+    const hiddenSeed = await readAndRecordHistory(baseUrl, ".history-hidden.md");
+    strictAssert.equal(hiddenSeed.history.entries[0].path, fixture.projectAHidden);
+    strictAssert.equal((await railPaths(page)).readingPaths.includes(".history-hidden.md"), false);
+    await openDocument(page, "README.md");
+    await page.waitForFunction((historyPath) =>
+      [...document.querySelectorAll(".rail-history")].some((row) => row.dataset.historyPath === historyPath),
+    fixture.projectAHidden);
+    await clickHistoryPath(page, fixture.projectAHidden);
+    await page.waitForFunction(() =>
+      document.querySelector(".markdown-body h1")?.textContent.includes("Hidden History"));
+    await page.waitForFunction(() =>
+      document.querySelector(".rail-doc.is-current [data-doc-path='.history-hidden.md']"),
+    null,
+    { timeout: 3000 });
+    strictAssert.equal(
+      await page.locator("[data-close-reading-doc='.history-hidden.md']").count(),
+      1
+    );
+    strictAssert.equal(await page.evaluate((root) =>
+      JSON.parse(localStorage.getItem(`danmd:v1:${root}`) ?? "{}").readingList.includes(".history-hidden.md"),
+    fixture.projectA), true);
+    strictAssert.equal(await page.evaluate((root) =>
+      JSON.parse(localStorage.getItem(`danmd:v1:${root}`) ?? "{}").materializedFiles
+        ?.some((file) => file.path === ".history-hidden.md"),
+    fixture.projectA), true);
+
+    await page.reload({ waitUntil: "networkidle" });
+    await page.waitForFunction(() => document.querySelector(".markdown-body h1, .empty-state"));
+    const hiddenRestoreState = await page.evaluate((root) => ({
+      heading: document.querySelector(".markdown-body h1")?.textContent.trim() ?? "",
+      activePath: document.querySelector(".rail-doc.is-current [data-doc-path]")?.dataset.docPath ?? "",
+      readingPaths: [...document.querySelectorAll(".rail-doc [data-doc-path]")]
+        .map((node) => node.getAttribute("data-doc-path")),
+      stored: JSON.parse(localStorage.getItem(`danmd:v1:${root}`) ?? "{}")
+    }), fixture.projectA);
+    strictAssert.equal(
+      hiddenRestoreState.readingPaths.includes(".history-hidden.md"),
+      true,
+      `hidden History entry restores after reload: ${JSON.stringify(hiddenRestoreState)}`
+    );
+    strictAssert.equal(hiddenRestoreState.activePath, "README.md");
+    strictAssert.equal(hiddenRestoreState.heading, "Project A");
+    strictAssert.equal(await page.locator("[data-close-reading-doc='.history-hidden.md']").count(), 1);
+    await closeReadingEntry(page, ".history-hidden.md");
+    strictAssert.equal((await railPaths(page)).readingPaths.includes(".history-hidden.md"), false);
+    strictAssert.equal((await railPaths(page)).historyPaths.includes(fixture.projectAHidden), true);
+    strictAssert.equal(await page.evaluate((root) =>
+      JSON.parse(localStorage.getItem(`danmd:v1:${root}`) ?? "{}").readingList.includes(".history-hidden.md"),
+    fixture.projectA), false);
+
     const historyBeforeForbiddenOpen = (await railPaths(page)).historyPaths;
     const rejectForbiddenHistoryOpen = async (route) => {
       await route.fulfill({
@@ -2546,10 +3016,6 @@ async function verifyHistoryBrowser(browser) {
     const transientHistoryOpenGate = new Promise((resolve) => {
       releaseTransientHistoryOpen = resolve;
     });
-    let releaseOverlappingRecord;
-    const overlappingRecordGate = new Promise((resolve) => {
-      releaseOverlappingRecord = resolve;
-    });
     const rejectTransientHistoryOpen = async (route) => {
       await transientHistoryOpenGate;
       await route.fulfill({
@@ -2558,38 +3024,37 @@ async function verifyHistoryBrowser(browser) {
         body: JSON.stringify({ error: "Synthetic History service unavailable" })
       });
     };
-    const delayOverlappingRecord = async (route) => {
-      await overlappingRecordGate;
-      await route.continue();
-    };
     await page.route("**/api/history/open", rejectTransientHistoryOpen);
-    await page.route("**/api/history/record", delayOverlappingRecord);
     try {
       const transientOpenRequest = page.waitForRequest((request) =>
         new URL(request.url()).pathname === "/api/history/open",
       { timeout: 5000 });
       await clickHistoryPath(page, fixture.projectBNotes);
       await transientOpenRequest;
-      const overlappingRecordRequest = page.waitForRequest((request) =>
-        new URL(request.url()).pathname === "/api/history/record",
-      { timeout: 5000 });
-      await openDocument(page, "guide.md");
-      await overlappingRecordRequest;
+      await page.evaluate(() => {
+        [...document.querySelectorAll(".reading-rail [data-doc-path]")]
+          .find((button) => button.dataset.docPath === "guide.md")
+          ?.click();
+      });
+      await page.waitForTimeout(120);
+      await expectText(page, ".markdown-body h1", "Project A");
+      strictAssert.equal(
+        await page.locator(".rail-doc.is-current [data-doc-path]").getAttribute("data-doc-path"),
+        "README.md"
+      );
       releaseTransientHistoryOpen();
       await page.waitForFunction(() =>
         document.querySelector(".rail-history-status")?.textContent.includes("Synthetic History service unavailable"));
-      const overlappingRecordResponse = page.waitForResponse((response) =>
-        new URL(response.url()).pathname === "/api/history/record" && response.status() === 200);
-      releaseOverlappingRecord();
-      await overlappingRecordResponse;
-      await page.waitForTimeout(120);
       await expectText(page, ".rail-history-status", "Synthetic History service unavailable");
     } finally {
       releaseTransientHistoryOpen();
-      releaseOverlappingRecord();
       await page.unroute("**/api/history/open", rejectTransientHistoryOpen);
-      await page.unroute("**/api/history/record", delayOverlappingRecord);
     }
+    strictAssert.equal(await page.locator(".rail-doc-main:disabled, .rail-related:disabled, .rail-history:disabled").count(), 0);
+    await openDocument(page, "guide.md");
+    await page.waitForFunction((historyPath) =>
+      document.querySelector(".rail-history")?.dataset.historyPath === historyPath,
+    fixture.projectAGuide);
     await expectText(page, ".markdown-body h1", "Guide");
     strictAssert.equal(
       await page.locator(".rail-doc.is-current [data-doc-path]").getAttribute("data-doc-path"),
@@ -2716,12 +3181,79 @@ async function verifyHistoryBrowser(browser) {
       await mobileHistoryContext.close();
     }
 
+    if (fixture.projectALink) {
+      await verifyCanonicalStorageRoundTrip(browser, baseUrl, fixture);
+      results.push(["pass", "Canonical context storage identity and symlink-root Reading migration"]);
+    }
+
     results.push(["pass", "History rail recording, cross-project reuse, stale pruning, and Zen/mobile access"]);
   } finally {
     await page.close();
     await browserContext.close();
     await server.close();
     await fs.promises.rm(fixture.root, { recursive: true, force: true });
+  }
+}
+
+async function verifyCanonicalStorageRoundTrip(browser, baseUrl, fixture) {
+  const lexicalKey = `danmd:v1:${fixture.projectALink}`;
+  const canonicalKey = `danmd:v1:${fixture.projectA}`;
+  const symlinkContext = await browser.newContext({ viewport: { width: 1120, height: 760 }, colorScheme: "light" });
+  await symlinkContext.addInitScript(({ lexicalKey: sourceKey, canonicalKey: targetKey }) => {
+    if (sessionStorage.getItem("danmd-symlink-seeded")) {
+      return;
+    }
+    sessionStorage.setItem("danmd-symlink-seeded", "true");
+    localStorage.removeItem(targetKey);
+    localStorage.setItem(sourceKey, JSON.stringify({
+      readingList: ["guide.md", "README.md"],
+      openDocs: ["guide.md", "README.md"],
+      activePath: "guide.md",
+      themePreference: "system",
+      renderingPreference: "standard",
+      readingPreference: "standard"
+    }));
+  }, { lexicalKey, canonicalKey });
+  const page = await symlinkContext.newPage();
+
+  try {
+    await fetchJson(`${baseUrl}/api/open`, jsonPost({ targetPath: fixture.projectALink }));
+    await page.goto(baseUrl, { waitUntil: "networkidle" });
+    await waitForDocPath(page, "guide.md");
+    const symlinkPayload = await fetchJson(`${baseUrl}/api/context`);
+    strictAssert.equal(symlinkPayload.root, fixture.projectALink);
+    strictAssert.equal(symlinkPayload.canonicalRoot, fixture.projectA);
+    const migrated = await page.evaluate(({ sourceKey, targetKey }) => ({
+      lexical: localStorage.getItem(sourceKey),
+      canonical: JSON.parse(localStorage.getItem(targetKey) ?? "{}")
+    }), { sourceKey: lexicalKey, targetKey: canonicalKey });
+    strictAssert.equal(migrated.lexical, null);
+    strictAssert.deepEqual(migrated.canonical.readingList, ["guide.md", "README.md"]);
+
+    await fetchJson(`${baseUrl}/api/open`, jsonPost({ targetPath: fixture.projectB }));
+    await page.reload({ waitUntil: "networkidle" });
+    await waitForDocPath(page, "README.md");
+    await page.waitForFunction((historyPath) =>
+      [...document.querySelectorAll(".rail-history")].some((row) => row.dataset.historyPath === historyPath),
+    fixture.projectAReadme);
+    const canonicalReload = page.waitForNavigation({ waitUntil: "domcontentloaded" });
+    await clickHistoryPath(page, fixture.projectAReadme);
+    await canonicalReload;
+    await waitForDocPath(page, "README.md");
+
+    const canonicalPayload = await fetchJson(`${baseUrl}/api/context`);
+    strictAssert.equal(canonicalPayload.root, fixture.projectA);
+    strictAssert.equal(canonicalPayload.canonicalRoot, fixture.projectA);
+    const restored = await railPaths(page);
+    strictAssert.deepEqual(restored.readingPaths, ["README.md", "guide.md"]);
+    strictAssert.deepEqual(await page.evaluate((key) =>
+      JSON.parse(localStorage.getItem(key) ?? "{}").readingList,
+    canonicalKey), ["README.md", "guide.md"]);
+    strictAssert.equal(await page.evaluate((key) => localStorage.getItem(key), lexicalKey), null);
+  } finally {
+    await page.close();
+    await symlinkContext.close();
+    await fetchJson(`${baseUrl}/api/open`, jsonPost({ targetPath: fixture.projectA }));
   }
 }
 
@@ -3453,12 +3985,70 @@ async function fetchJson(url, options = {}) {
   return body;
 }
 
+async function verifyIndependentCases(cases) {
+  const failures = [];
+  for (const [name, verify] of cases) {
+    try {
+      await verify();
+    } catch (error) {
+      failures.push(`${name}: ${error.message ?? error}`);
+    }
+  }
+  if (failures.length) {
+    throw new Error(`Independent verification failures:\n- ${failures.join("\n- ")}`);
+  }
+}
+
+function rawJsonRequest(url, { method = "GET", headers = {}, body = null } = {}) {
+  const target = new URL(url);
+  return new Promise((resolve, reject) => {
+    const request = http.request({
+      hostname: target.hostname,
+      port: target.port,
+      path: `${target.pathname}${target.search}`,
+      method,
+      headers
+    }, (response) => {
+      const chunks = [];
+      response.on("data", (chunk) => chunks.push(chunk));
+      response.on("end", () => {
+        const raw = Buffer.concat(chunks).toString("utf8");
+        let payload = null;
+        try {
+          payload = raw ? JSON.parse(raw) : null;
+        } catch {
+          payload = raw;
+        }
+        resolve({ status: response.statusCode, payload });
+      });
+    });
+    request.on("error", reject);
+    if (body !== null) {
+      request.write(body);
+    }
+    request.end();
+  });
+}
+
 function jsonPost(value) {
   return {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(value)
   };
+}
+
+async function readAndRecordHistory(baseUrl, relativePath) {
+  const document = await fetchJson(`${baseUrl}/api/file?path=${encodeURIComponent(relativePath)}`);
+  assert(
+    typeof document.readReceipt === "string" && document.readReceipt.length >= 16,
+    `file read issues a History receipt for ${relativePath}`
+  );
+  const history = await fetchJson(
+    `${baseUrl}/api/history/record`,
+    jsonPost({ receipt: document.readReceipt })
+  );
+  return { document, history };
 }
 
 async function assertJsonStatus(url, options, expectedStatus) {

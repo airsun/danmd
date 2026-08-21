@@ -1,14 +1,16 @@
 import http from "node:http";
+import { randomBytes } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
+import { isIP } from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   createHttpError,
   createLaunchContext,
   listContextDocumentFiles,
-  readDocumentFile,
-  resolveReadableDocumentPath
+  readDocumentFileWithMetadata
 } from "./files.mjs";
 import { createHistoryStore } from "./history.mjs";
 
@@ -40,6 +42,7 @@ const REACT_DOM_VENDOR_ASSETS = new Set([
 const BABEL_VENDOR_ASSETS = new Set([
   "babel.min.js"
 ]);
+const MAX_READ_RECEIPTS = 128;
 
 const STATIC_TYPES = new Map([
   [".html", "text/html; charset=utf-8"],
@@ -61,6 +64,8 @@ export async function startServer({
     context,
     token,
     historyStore,
+    contextRevision: 0,
+    readReceipts: new Map(),
     close: null
   };
   const server = http.createServer((request, response) => {
@@ -91,6 +96,7 @@ async function handleRequest(request, response, serverState) {
   if (!request.url) {
     throw createHttpError(400, "Missing URL");
   }
+  requireLoopbackHost(request);
 
   const url = new URL(request.url, "http://127.0.0.1");
 
@@ -111,6 +117,7 @@ async function handleRequest(request, response, serverState) {
       throw createHttpError(400, "Missing targetPath");
     }
     serverState.context = await createLaunchContext(body.targetPath);
+    serverState.contextRevision += 1;
     return sendJson(response, contextPayload(serverState.context));
   }
 
@@ -138,12 +145,12 @@ async function handleRequest(request, response, serverState) {
     if (request.method !== "POST") {
       throw createHttpError(405, "Only POST is supported");
     }
+    requireHistoryMutationRequest(request);
     const body = await readJsonBody(request);
-    if (typeof body?.path !== "string" || !body.path) {
-      throw createHttpError(400, "Missing path");
+    if (typeof body?.receipt !== "string" || !body.receipt) {
+      throw createHttpError(400, "Missing read receipt");
     }
-    const documentPath = await resolveReadableDocumentPath(serverState.context.root, body.path);
-    await serverState.historyStore.record(documentPath.canonicalPath);
+    await recordReadReceipt(serverState, body.receipt);
     return sendJson(response, await historyPayload(serverState));
   }
 
@@ -151,6 +158,7 @@ async function handleRequest(request, response, serverState) {
     if (request.method !== "POST") {
       throw createHttpError(405, "Only POST is supported");
     }
+    requireHistoryMutationRequest(request);
     const body = await readJsonBody(request);
     if (typeof body?.path !== "string" || !body.path) {
       throw createHttpError(400, "Missing path");
@@ -169,6 +177,7 @@ async function handleRequest(request, response, serverState) {
       }
       await fs.access(body.path, fsConstants.R_OK);
       serverState.context = await createLaunchContext(body.path);
+      serverState.contextRevision += 1;
       return sendJson(response, { context: contextPayload(serverState.context) });
     } catch (error) {
       if (error.code === "EACCES" || error.code === "EPERM") {
@@ -191,6 +200,7 @@ async function handleRequest(request, response, serverState) {
   }
 
   const context = serverState.context;
+  const contextRevision = serverState.contextRevision;
 
   if (url.pathname === "/api/context") {
     return sendJson(response, contextPayload(context));
@@ -204,7 +214,16 @@ async function handleRequest(request, response, serverState) {
 
   if (url.pathname === "/api/file") {
     const filePath = url.searchParams.get("path");
-    return sendJson(response, await readDocumentFile(context.root, filePath));
+    const file = await readDocumentFileWithMetadata(context.root, filePath);
+    const readReceipt = issueReadReceipt(serverState, {
+      canonicalRoot: file.canonicalRoot,
+      canonicalPath: file.canonicalPath,
+      contextRevision
+    });
+    return sendJson(response, {
+      ...file.document,
+      readReceipt
+    });
   }
 
   if (url.pathname.startsWith("/vendor/")) {
@@ -219,6 +238,7 @@ function contextPayload(context) {
     mode: context.mode,
     rootName: path.basename(context.root),
     root: context.root,
+    canonicalRoot: context.canonicalRoot,
     defaultDocument: context.defaultDocument,
     targetPath: context.targetPath,
     displayTarget: context.displayTarget
@@ -228,16 +248,77 @@ function contextPayload(context) {
 async function historyPayload(serverState) {
   const [entries, canonicalRoot] = await Promise.all([
     serverState.historyStore.list(),
-    fs.realpath(serverState.context.root)
+    serverState.context.canonicalRoot
+      ? Promise.resolve(serverState.context.canonicalRoot)
+      : fs.realpath(serverState.context.root)
   ]);
+  const parentLabels = historyParentLabels(entries);
   return {
-    entries: entries.map((entry) => ({
+    entries: entries.map((entry, index) => ({
       ...entry,
       name: path.basename(entry.path),
       parentPath: path.dirname(entry.path),
+      parentLabel: parentLabels[index],
       contextPath: historyContextPath(canonicalRoot, entry.path)
     }))
   };
+}
+
+function historyParentLabels(entries) {
+  const parents = entries.map((entry) => path.dirname(entry.path));
+  const names = entries.map((entry) => path.basename(entry.path));
+  return parents.map((parent, index) => {
+    const peers = parents.filter((candidate, peerIndex) => peerIndex !== index && names[peerIndex] === names[index]);
+    const parts = parentPathParts(parent);
+    let depth = 1;
+    while (depth < parts.length && peers.some((peer) => parentTailKey(peer, depth) === parentTailKey(parent, depth))) {
+      depth += 1;
+    }
+    return formatParentLabel(parent, depth);
+  });
+}
+
+function parentTailKey(parent, depth) {
+  const parsed = path.parse(parent);
+  const parts = parentPathParts(parent);
+  return `${parsed.root}\u0000${parts.slice(-depth).join("\u0000")}`;
+}
+
+function parentPathParts(parent) {
+  const parsed = path.parse(parent);
+  return parent
+    .slice(parsed.root.length)
+    .split(path.sep)
+    .filter(Boolean);
+}
+
+function formatParentLabel(parent, depth) {
+  const home = os.homedir();
+  const relativeToHome = path.relative(home, parent);
+  const insideHome = !relativeToHome || !isOutsidePath(relativeToHome);
+  if (insideHome) {
+    const parts = relativeToHome ? relativeToHome.split(path.sep).filter(Boolean) : [];
+    if (!parts.length) {
+      return "~";
+    }
+    const tail = parts.slice(-depth).join("/");
+    return depth >= parts.length ? `~/${tail}` : `~/.../${tail}`;
+  }
+
+  const parsed = path.parse(parent);
+  const parts = parentPathParts(parent);
+  if (!parts.length) {
+    return parsed.root.split(path.sep).join("/") || "/";
+  }
+  const tail = parts.slice(-depth).join("/");
+  const drive = parsed.root.replace(/[\\/]+$/, "").replaceAll("\\", "/");
+  return drive && drive !== parsed.root ? `${drive}/.../${tail}` : `.../${tail}`;
+}
+
+function isOutsidePath(relativePath) {
+  return relativePath === ".."
+    || relativePath.startsWith(`..${path.sep}`)
+    || path.isAbsolute(relativePath);
 }
 
 function historyContextPath(canonicalRoot, canonicalPath) {
@@ -249,6 +330,110 @@ function historyContextPath(canonicalRoot, canonicalPath) {
     return null;
   }
   return relative.split(path.sep).join("/");
+}
+
+function requireLoopbackHost(request) {
+  const host = parseRequestHost(request.headers.host);
+  let hostname = host.hostname.toLowerCase();
+  if (hostname.startsWith("[") && hostname.endsWith("]")) {
+    hostname = hostname.slice(1, -1);
+  }
+  hostname = hostname.replace(/\.$/, "");
+
+  const ipVersion = isIP(hostname);
+  const isLoopback = hostname === "localhost"
+    || (ipVersion === 4 && hostname.split(".")[0] === "127")
+    || (ipVersion === 6 && hostname === "::1");
+  if (!isLoopback) {
+    throw createHttpError(403, "Loopback Host required");
+  }
+}
+
+function parseRequestHost(hostHeader) {
+  if (typeof hostHeader !== "string" || !hostHeader) {
+    throw createHttpError(403, "Loopback Host required");
+  }
+
+  try {
+    const host = new URL(`http://${hostHeader}`);
+    if (host.username || host.password || host.pathname !== "/" || host.search || host.hash) {
+      throw new Error("Invalid Host");
+    }
+    return host;
+  } catch {
+    throw createHttpError(403, "Loopback Host required");
+  }
+}
+
+function requireHistoryMutationRequest(request) {
+  const contentType = String(request.headers["content-type"] ?? "")
+    .split(";", 1)[0]
+    .trim()
+    .toLowerCase();
+  if (contentType !== "application/json") {
+    throw createHttpError(415, "History mutations require application/json");
+  }
+
+  const fetchSite = request.headers["sec-fetch-site"];
+  if (fetchSite !== undefined && String(fetchSite).trim().toLowerCase() !== "same-origin") {
+    throw createHttpError(403, "Cross-site History mutation rejected");
+  }
+
+  const origin = request.headers.origin;
+  if (origin === undefined) {
+    return;
+  }
+
+  let originUrl;
+  try {
+    originUrl = new URL(String(origin));
+  } catch {
+    throw createHttpError(403, "Cross-site History mutation rejected");
+  }
+  const requestHost = parseRequestHost(request.headers.host);
+  if (originUrl.protocol !== "http:" || originUrl.origin !== requestHost.origin) {
+    throw createHttpError(403, "Cross-site History mutation rejected");
+  }
+}
+
+function issueReadReceipt(serverState, evidence) {
+  let receipt;
+  do {
+    receipt = randomBytes(24).toString("base64url");
+  } while (serverState.readReceipts.has(receipt));
+
+  serverState.readReceipts.set(receipt, {
+    ...evidence,
+    recordPromise: null
+  });
+  while (serverState.readReceipts.size > MAX_READ_RECEIPTS) {
+    const oldest = serverState.readReceipts.keys().next().value;
+    serverState.readReceipts.delete(oldest);
+  }
+  return receipt;
+}
+
+async function recordReadReceipt(serverState, receipt) {
+  const evidence = serverState.readReceipts.get(receipt);
+  if (!evidence) {
+    throw createHttpError(403, "Read receipt is not available");
+  }
+
+  serverState.readReceipts.delete(receipt);
+  serverState.readReceipts.set(receipt, evidence);
+  if (!evidence.recordPromise) {
+    evidence.recordPromise = serverState.historyStore.record(evidence.canonicalPath);
+  }
+
+  const recordPromise = evidence.recordPromise;
+  try {
+    await recordPromise;
+  } catch (error) {
+    if (evidence.recordPromise === recordPromise) {
+      evidence.recordPromise = null;
+    }
+    throw error;
+  }
 }
 
 function requireToken(request, serverState) {

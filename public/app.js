@@ -109,10 +109,12 @@ async function boot() {
     state.context = context;
     state.contextSignature = contextSignature(context);
     state.files = filesPayload.files;
-    state.storageKey = `danmd:v1:${context.root}`;
-    loadHistory();
-
+    const lexicalStorageKey = `danmd:v1:${context.root}`;
+    const canonicalStorageKey = `danmd:v1:${context.canonicalRoot ?? context.root}`;
+    state.storageKey = migrateContextStorage(lexicalStorageKey, canonicalStorageKey);
     const stored = loadStoredState();
+    restoreMaterializedFiles(stored.materializedFiles);
+    loadHistory();
     state.themePreference = normalizeThemePreference(stored.themePreference);
     state.renderingPreference = normalizeRenderingPreference(stored.renderingPreference);
     state.readingPreference = normalizeReadingPreference(stored.readingPreference);
@@ -192,15 +194,26 @@ async function openHistoryEntry(button) {
   state.historyStatus = null;
   const contextPath = button.dataset.historyContextPath;
   if (contextPath) {
-    await loadDocument(contextPath, { restoreScroll: true });
-    return;
+    const result = await loadDocument(contextPath, {
+      restoreScroll: true,
+      suppressLoadErrorStatus: 404
+    });
+    if (result?.error?.status !== 404) {
+      return;
+    }
   }
 
+  await openHistoryOnServer(button);
+}
+
+async function openHistoryOnServer(button) {
   const historyPath = button.dataset.historyPath;
   const openRun = ++state.historyOpenRun;
   state.historyOpenPending = true;
   state.historyOpeningPath = historyPath;
+  state.loadRun += 1;
   refreshHistorySection();
+  syncHistoryTransitionControls();
   try {
     await postJson("/api/history/open", { path: historyPath });
     if (openRun === state.historyOpenRun) {
@@ -213,25 +226,27 @@ async function openHistoryEntry(button) {
     if (error.payload?.entries) {
       state.historyEntries = error.payload.entries;
     }
+    state.loadError = null;
     state.historyOpenStatus = error.message;
     state.historyOpenPending = false;
     state.historyOpeningPath = null;
     refreshHistorySection();
+    syncHistoryTransitionControls();
   }
 }
 
-function queueHistoryRecord(filePath) {
+function queueHistoryRecord(readReceipt) {
   state.historyRecordQueue = state.historyRecordQueue
     .catch(() => {})
-    .then(() => recordHistoryWithRetry(filePath));
+    .then(() => recordHistoryWithRetry(readReceipt));
 }
 
-async function recordHistoryWithRetry(filePath) {
+async function recordHistoryWithRetry(readReceipt) {
   const syncRun = ++state.historySyncRun;
   let lastError = null;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      const payload = await postJson("/api/history/record", { path: filePath });
+      const payload = await postJson("/api/history/record", { receipt: readReceipt });
       if (syncRun === state.historySyncRun) {
         state.historyEntries = payload.entries;
         state.historyStatus = null;
@@ -298,6 +313,7 @@ function contextSignature(context) {
   return [
     context.mode,
     context.root,
+    context.canonicalRoot,
     context.targetPath,
     context.defaultDocument
   ].join("\u0000");
@@ -322,6 +338,9 @@ function normalizeReadingList(readingList, activePath) {
 }
 
 async function loadDocument(filePath, options = {}) {
+  if (state.historyOpenPending) {
+    return { ok: false, blocked: true };
+  }
   const mobileDrawerSession = state.readingPreference === "zen"
     && isMobileReadingViewport()
     && state.mobileRailOpen
@@ -335,14 +354,17 @@ async function loadDocument(filePath, options = {}) {
     documentPayload = state.transientDocuments.get(filePath)
       ?? await fetchJson(`/api/file?path=${encodeURIComponent(filePath)}`);
   } catch (error) {
-    if (loadRun === state.loadRun) {
-      handleDocumentLoadFailure(filePath, error);
+    if (loadRun !== state.loadRun) {
+      return { ok: false, superseded: true };
     }
-    return;
+    handleDocumentLoadFailure(filePath, error, {
+      showLoadError: options.suppressLoadErrorStatus !== error.status
+    });
+    return { ok: false, error };
   }
 
   if (loadRun !== state.loadRun) {
-    return;
+    return { ok: false, superseded: true };
   }
 
   const restoreMobileBar = mobileDrawerSession !== null
@@ -350,6 +372,10 @@ async function loadDocument(filePath, options = {}) {
     && state.readingPreference === "zen"
     && isMobileReadingViewport()
     && state.mobileRailOpen;
+  const transient = isTransientDocument(filePath);
+  if (!transient) {
+    materializePersistentFile(filePath, documentPayload);
+  }
   state.activePath = filePath;
   state.document = documentPayload;
   state.readingList = normalizeReadingList(state.readingList, filePath);
@@ -364,8 +390,8 @@ async function loadDocument(filePath, options = {}) {
   cancelEnhancementWork("idle");
   persistState();
   renderReader();
-  if (!isTransientDocument(filePath)) {
-    queueHistoryRecord(filePath);
+  if (!transient) {
+    queueHistoryRecord(documentPayload.readReceipt);
   }
   if (restoreMobileBar) {
     scheduleMobileZenChromeCollapse();
@@ -380,9 +406,10 @@ async function loadDocument(filePath, options = {}) {
     window.scrollTo(0, scrollY);
     updateReadingStatus();
   });
+  return { ok: true, document: documentPayload };
 }
 
-function handleDocumentLoadFailure(filePath, error) {
+function handleDocumentLoadFailure(filePath, error, { showLoadError = true } = {}) {
   if (error.status === 404) {
     state.readingList = state.readingList.filter((entry) => entry !== filePath);
     state.files = state.files.filter((file) => file.path !== filePath);
@@ -394,7 +421,7 @@ function handleDocumentLoadFailure(filePath, error) {
 
   state.themeMenuOpen = false;
   state.renderingMenuOpen = false;
-  state.loadError = `Could not open ${filePath}: ${error.message}`;
+  state.loadError = showLoadError ? `Could not open ${filePath}: ${error.message}` : null;
   persistState();
   renderReaderOrEmpty();
   restoreScrollSoon();
@@ -648,7 +675,7 @@ function renderReadingEntry(file) {
   const displayPath = file.temporary ? "Temporary" : file.path;
   return `
     <div class="rail-doc ${isCurrent ? "is-current" : ""}">
-      <button class="rail-doc-main" data-doc-path="${escapeAttr(file.path)}" type="button" title="${escapeAttr(displayPath)}">
+      <button class="rail-doc-main" data-doc-path="${escapeAttr(file.path)}" type="button" title="${escapeAttr(displayPath)}"${state.historyOpenPending ? " disabled" : ""}>
         <span class="rail-doc-icon">${renderRailFileIcon()}</span>
         <span class="rail-doc-text">
           <span class="rail-doc-name">${escapeHtml(file.name)}</span>
@@ -662,7 +689,7 @@ function renderReadingEntry(file) {
 
 function renderRelatedEntry(file) {
   return `
-    <button class="rail-related" data-doc-path="${escapeAttr(file.path)}" type="button" title="${escapeAttr(file.path)}">
+    <button class="rail-related" data-doc-path="${escapeAttr(file.path)}" type="button" title="${escapeAttr(file.path)}"${state.historyOpenPending ? " disabled" : ""}>
       <span class="rail-doc-icon">${renderRailFileIcon()}</span>
       <span class="rail-doc-text">
         <span class="rail-doc-name">${escapeHtml(file.name)}</span>
@@ -681,7 +708,7 @@ function renderHistoryEntry(entry) {
       <span class="rail-doc-text">
         <span class="rail-doc-name">${escapeHtml(entry.name)}</span>
         <span class="rail-history-meta">
-          <span class="rail-doc-path">${escapeHtml(entry.parentPath)}</span>
+          <span class="rail-doc-path">${escapeHtml(entry.parentLabel ?? entry.parentPath)}</span>
           <time class="rail-history-time" datetime="${escapeAttr(entry.openedAt)}">${escapeHtml(formatHistoryTime(entry.openedAt))}</time>
         </span>
       </span>
@@ -719,6 +746,14 @@ function refreshHistorySection() {
   const current = document.querySelector("[data-rail-section='history']");
   if (current) {
     current.outerHTML = renderHistorySection();
+  }
+}
+
+function syncHistoryTransitionControls() {
+  for (const button of document.querySelectorAll(
+    ".rail-doc-main[data-doc-path], .rail-related[data-doc-path], .rail-history[data-history-path]"
+  )) {
+    button.disabled = state.historyOpenPending;
   }
 }
 
@@ -3278,6 +3313,15 @@ function persistState() {
   stored.themePreference = state.themePreference;
   stored.renderingPreference = state.renderingPreference;
   stored.readingPreference = state.readingPreference;
+  stored.materializedFiles = state.files
+    .filter((file) => file.materialized && !file.temporary)
+    .map((file) => ({
+      path: file.path,
+      kind: file.kind,
+      language: file.language,
+      size: file.size,
+      mtimeMs: file.mtimeMs
+    }));
   writeStoredState(stored);
 }
 
@@ -3293,12 +3337,128 @@ function isTransientDocument(filePath) {
     || state.files.some((file) => file.path === filePath && file.temporary);
 }
 
-function loadStoredState() {
-  try {
-    return JSON.parse(localStorage.getItem(state.storageKey) ?? "{}");
-  } catch {
-    return {};
+function materializePersistentFile(filePath, documentPayload) {
+  if (state.files.some((file) => file.path === filePath)) {
+    return;
   }
+  state.files.push(materializedFileEntry(filePath, documentPayload));
+}
+
+function restoreMaterializedFiles(storedFiles) {
+  if (!Array.isArray(storedFiles)) {
+    return;
+  }
+  for (const storedFile of storedFiles) {
+    if (!storedFile
+      || typeof storedFile.path !== "string"
+      || !storedFile.path
+      || storedFile.path.startsWith("drop:")
+      || state.files.some((file) => file.path === storedFile.path)) {
+      continue;
+    }
+    if (storedFile.kind !== "markdown" && storedFile.kind !== "source") {
+      continue;
+    }
+    state.files.push(materializedFileEntry(storedFile.path, storedFile));
+  }
+}
+
+function materializedFileEntry(filePath, metadata) {
+  const name = displayName(filePath);
+  const extensionIndex = name.lastIndexOf(".");
+  return {
+    path: filePath,
+    name,
+    basename: extensionIndex > 0 ? name.slice(0, extensionIndex) : name,
+    dir: dirname(filePath),
+    kind: metadata.kind,
+    language: metadata.language,
+    size: Number.isFinite(metadata.size) ? metadata.size : 0,
+    mtimeMs: Number.isFinite(metadata.mtimeMs) ? metadata.mtimeMs : 0,
+    materialized: true
+  };
+}
+
+function loadStoredState() {
+  return readStoredState(state.storageKey) ?? {};
+}
+
+function readStoredState(storageKey) {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (raw === null) {
+      return null;
+    }
+    const value = JSON.parse(raw);
+    return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function migrateContextStorage(lexicalKey, canonicalKey) {
+  if (lexicalKey === canonicalKey) {
+    return canonicalKey;
+  }
+  const lexical = readStoredState(lexicalKey);
+  if (!lexical) {
+    return canonicalKey;
+  }
+  const canonical = readStoredState(canonicalKey);
+  const migrated = canonical ? mergeStoredContextState(lexical, canonical) : lexical;
+  try {
+    localStorage.setItem(canonicalKey, JSON.stringify(migrated));
+    localStorage.removeItem(lexicalKey);
+    return canonicalKey;
+  } catch {
+    // Keep the lexical snapshot intact when browser storage is unavailable.
+    return lexicalKey;
+  }
+}
+
+function mergeStoredContextState(lexical, canonical) {
+  const readingList = uniqueStrings([
+    ...storedReadingList(canonical),
+    ...storedReadingList(lexical)
+  ]);
+  const materializedFiles = uniqueStoredFiles([
+    ...(Array.isArray(canonical.materializedFiles) ? canonical.materializedFiles : []),
+    ...(Array.isArray(lexical.materializedFiles) ? lexical.materializedFiles : [])
+  ]);
+  return {
+    ...lexical,
+    ...canonical,
+    scrollPositions: {
+      ...storedObject(lexical.scrollPositions),
+      ...storedObject(canonical.scrollPositions)
+    },
+    readingList,
+    openDocs: readingList,
+    materializedFiles
+  };
+}
+
+function storedObject(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+function storedReadingList(stored) {
+  const value = stored.readingList ?? stored.openDocs;
+  return Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : [];
+}
+
+function uniqueStrings(values) {
+  return [...new Set(values)];
+}
+
+function uniqueStoredFiles(files) {
+  const entries = new Map();
+  for (const file of files) {
+    if (file && typeof file.path === "string" && !entries.has(file.path)) {
+      entries.set(file.path, file);
+    }
+  }
+  return [...entries.values()];
 }
 
 function writeStoredState(value) {

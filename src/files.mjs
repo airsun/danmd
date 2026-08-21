@@ -241,11 +241,16 @@ export async function resolveReadableDocumentPath(root, relativePath) {
   }
 
   const canonicalRelative = path.relative(canonicalRoot, canonicalPath);
-  if (canonicalRelative.startsWith("..") || path.isAbsolute(canonicalRelative)) {
+  if (isOutsideRootRelative(canonicalRelative)) {
     throw createHttpError(403, "Path is outside the opened root");
   }
 
-  return { relativePath: normalized, absolutePath: absolute, canonicalPath, kind, stat };
+  const canonicalKind = documentKindForPath(canonicalPath);
+  if (!canonicalKind) {
+    throw createHttpError(400, "Only Markdown and TSX files can be read");
+  }
+
+  return { relativePath: normalized, absolutePath: absolute, canonicalPath, kind: canonicalKind, stat };
 }
 
 export async function readDocumentFile(root, relativePath) {
@@ -274,7 +279,7 @@ export function resolveInsideRoot(root, relativePath) {
   const absolute = path.resolve(root, normalized);
   const relative = path.relative(root, absolute);
 
-  if (relative.startsWith("..") || path.isAbsolute(relative)) {
+  if (isOutsideRootRelative(relative)) {
     throw createHttpError(403, "Path is outside the opened root");
   }
 
@@ -335,6 +340,12 @@ function documentLanguageForPath(filePath) {
 
 function normalizeRelative(relativePath) {
   return relativePath.replaceAll("\\", "/").replace(/^\/+/, "");
+}
+
+function isOutsideRootRelative(relativePath) {
+  return relativePath === ".."
+    || relativePath.startsWith(`..${path.sep}`)
+    || path.isAbsolute(relativePath);
 }
 
 function extractMarkdownTitle(content, fallbackPath) {

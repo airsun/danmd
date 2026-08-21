@@ -139,7 +139,7 @@ async function handleRequest(request, response, serverState) {
       throw createHttpError(405, "Only POST is supported");
     }
     const body = await readJsonBody(request);
-    if (!body.path) {
+    if (typeof body?.path !== "string" || !body.path) {
       throw createHttpError(400, "Missing path");
     }
     const documentPath = await resolveReadableDocumentPath(serverState.context.root, body.path);
@@ -152,13 +152,17 @@ async function handleRequest(request, response, serverState) {
       throw createHttpError(405, "Only POST is supported");
     }
     const body = await readJsonBody(request);
-    if (!body.path) {
+    if (typeof body?.path !== "string" || !body.path) {
       throw createHttpError(400, "Missing path");
     }
     if (!path.isAbsolute(body.path) || !await serverState.historyStore.has(body.path)) {
       throw createHttpError(403, "History entry is not available");
     }
     try {
+      const canonicalPath = await fs.realpath(body.path);
+      if (canonicalPath !== body.path) {
+        throw createHttpError(403, "History entry is not available");
+      }
       const stat = await fs.stat(body.path);
       if (!stat.isFile()) {
         throw createHttpError(400, "History entry is not a readable document");
@@ -238,7 +242,10 @@ async function historyPayload(serverState) {
 
 function historyContextPath(canonicalRoot, canonicalPath) {
   const relative = path.relative(canonicalRoot, canonicalPath);
-  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
+  if (!relative
+    || relative === ".."
+    || relative.startsWith(`..${path.sep}`)
+    || path.isAbsolute(relative)) {
     return null;
   }
   return relative.split(path.sep).join("/");

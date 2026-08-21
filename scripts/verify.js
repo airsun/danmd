@@ -20,17 +20,21 @@ const args = new Set(process.argv.slice(2));
 const results = [];
 
 async function main() {
-  results.push(["pass", await verifyHistoryStore()]);
-  await verifyServerApi();
-  await verifyHistoryServerApi();
-  await verifyCliSingleInstance();
-
-  if (args.has("--browser")) {
-    await verifyBrowser();
-  } else if (args.has("--tsx-preview")) {
-    await verifyTsxPreviewBrowserSmoke();
+  if (args.has("--history-api")) {
+    await verifyHistoryServerApi();
   } else {
-    results.push(["skip", "Browser verification not requested; pass --browser or --tsx-preview to run it."]);
+    results.push(["pass", await verifyHistoryStore()]);
+    await verifyServerApi();
+    await verifyHistoryServerApi();
+    await verifyCliSingleInstance();
+
+    if (args.has("--browser")) {
+      await verifyBrowser();
+    } else if (args.has("--tsx-preview")) {
+      await verifyTsxPreviewBrowserSmoke();
+    } else {
+      results.push(["skip", "Browser verification not requested; pass --browser or --tsx-preview to run it."]);
+    }
   }
 
   for (const [status, message] of results) {
@@ -257,7 +261,9 @@ async function verifyHistoryServerApi() {
   await fs.promises.mkdir(projectA);
   await fs.promises.mkdir(projectB);
   await fs.promises.writeFile(path.join(projectA, "README.md"), "# Project A\n");
+  await fs.promises.writeFile(path.join(projectA, "..draft.md"), "# Dot Draft\n");
   await fs.promises.writeFile(path.join(projectA, "View.tsx"), "export default function View() { return <main>A</main>; }\n");
+  await fs.promises.writeFile(path.join(projectA, "Identity.md"), "# Original Identity\n");
   await fs.promises.writeFile(path.join(projectA, "notes.txt"), "unsupported\n");
   await fs.promises.writeFile(path.join(projectB, "README.md"), "# Project B\n");
 
@@ -268,6 +274,7 @@ async function verifyHistoryServerApi() {
   const servicePort = server.port;
   const projectAReadme = path.join(projectA, "README.md");
   const projectAView = path.join(projectA, "View.tsx");
+  const projectAIdentity = path.join(projectA, "Identity.md");
   const projectBReadme = path.join(projectB, "README.md");
   const canonicalProjectB = await fs.promises.realpath(projectB);
 
@@ -278,15 +285,35 @@ async function verifyHistoryServerApi() {
     strictAssert.equal(first.entries[0].contextPath, "README.md");
     strictAssert.equal(path.isAbsolute(first.entries[0].path), true);
 
+    const dottedDocument = await fetchJson(`${baseUrl}/api/file?path=..draft.md`);
+    strictAssert.equal(dottedDocument.title, "Dot Draft");
+    const dottedHistory = await fetchJson(`${baseUrl}/api/history/record`, jsonPost({ path: "..draft.md" }));
+    strictAssert.equal(dottedHistory.entries[0].contextPath, "..draft.md");
+
     const source = await fetchJson(`${baseUrl}/api/history/record`, jsonPost({ path: "View.tsx" }));
     strictAssert.equal(source.entries[0].name, "View.tsx");
     const storedProjectAView = source.entries[0].path;
+    const identity = await fetchJson(`${baseUrl}/api/history/record`, jsonPost({ path: "Identity.md" }));
+    const storedProjectAIdentity = identity.entries[0].path;
+
+    const unsupportedAlias = path.join(projectA, "unsupported-alias.md");
+    try {
+      await fs.promises.symlink(path.join(projectA, "notes.txt"), unsupportedAlias);
+      await assertJsonStatus(`${baseUrl}/api/file?path=unsupported-alias.md`, {}, 400);
+      await assertJsonStatus(`${baseUrl}/api/history/record`, jsonPost({ path: "unsupported-alias.md" }), 400);
+    } catch (error) {
+      if (!["EACCES", "EPERM", "ENOTSUP"].includes(error.code)) {
+        throw error;
+      }
+    }
 
     await assertJsonStatus(`${baseUrl}/api/history/record`, jsonPost({ path: projectAReadme }), 400);
     await assertJsonStatus(`${baseUrl}/api/history/record`, jsonPost({ path: "../project-b/README.md" }), 403);
     await assertJsonStatus(`${baseUrl}/api/history/record`, jsonPost({ path: "notes.txt" }), 400);
     await assertJsonStatus(`${baseUrl}/api/history/record`, jsonPost({}), 400);
     await assertJsonStatus(`${baseUrl}/api/history/open`, jsonPost({}), 400);
+    await assertJsonStatus(`${baseUrl}/api/history/record`, jsonPost({ path: 42 }), 400);
+    await assertJsonStatus(`${baseUrl}/api/history/open`, jsonPost({ path: { absolute: projectAReadme } }), 400);
     await assertJsonStatus(`${baseUrl}/api/history`, jsonPost({}), 405);
     await assertJsonStatus(`${baseUrl}/api/history/record`, { method: "GET" }, 405);
     await assertJsonStatus(`${baseUrl}/api/history/open`, { method: "GET" }, 405);
@@ -295,6 +322,27 @@ async function verifyHistoryServerApi() {
     try {
       await fs.promises.symlink(projectBReadme, symlinkPath);
       await assertJsonStatus(`${baseUrl}/api/history/record`, jsonPost({ path: "linked-project-b.md" }), 403);
+    } catch (error) {
+      if (!["EACCES", "EPERM", "ENOTSUP"].includes(error.code)) {
+        throw error;
+      }
+    }
+
+    await fs.promises.rm(projectAIdentity);
+    try {
+      await fs.promises.symlink(projectBReadme, projectAIdentity);
+      const contextBeforeIdentityOpen = await fetchJson(`${baseUrl}/api/context`);
+      const replacedIdentity = await assertJsonStatus(
+        `${baseUrl}/api/history/open`,
+        jsonPost({ path: storedProjectAIdentity }),
+        403
+      );
+      strictAssert.equal(replacedIdentity.historyPruned, undefined);
+      strictAssert.equal((await fetchJson(`${baseUrl}/api/context`)).root, contextBeforeIdentityOpen.root);
+      strictAssert.equal(
+        (await fetchJson(`${baseUrl}/api/history`)).entries.some((entry) => entry.path === storedProjectAIdentity),
+        true
+      );
     } catch (error) {
       if (!["EACCES", "EPERM", "ENOTSUP"].includes(error.code)) {
         throw error;

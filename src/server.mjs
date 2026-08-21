@@ -60,6 +60,7 @@ export async function startServer({
   token = null,
   historyStore = createHistoryStore()
 }) {
+  requireLoopbackBindHost(host);
   const serverState = {
     context,
     token,
@@ -184,6 +185,7 @@ async function handleRequest(request, response, serverState) {
         throw createHttpError(403, `Permission denied while opening History file: ${body.path}`);
       }
       if (error.code === "ENOENT") {
+        invalidateReadReceipts(serverState, body.path);
         await serverState.historyStore.remove(body.path);
         return sendJson(response, {
           error: "History file no longer exists",
@@ -334,19 +336,27 @@ function historyContextPath(canonicalRoot, canonicalPath) {
 
 function requireLoopbackHost(request) {
   const host = parseRequestHost(request.headers.host);
-  let hostname = host.hostname.toLowerCase();
+  if (!isLoopbackHostname(host.hostname)) {
+    throw createHttpError(403, "Loopback Host required");
+  }
+}
+
+function requireLoopbackBindHost(host) {
+  if (typeof host !== "string" || !isLoopbackHostname(host)) {
+    throw new Error(`danmd server bind host must be loopback; received ${String(host)}`);
+  }
+}
+
+function isLoopbackHostname(value) {
+  let hostname = String(value).trim().toLowerCase();
   if (hostname.startsWith("[") && hostname.endsWith("]")) {
     hostname = hostname.slice(1, -1);
   }
   hostname = hostname.replace(/\.$/, "");
-
   const ipVersion = isIP(hostname);
-  const isLoopback = hostname === "localhost"
+  return hostname === "localhost"
     || (ipVersion === 4 && hostname.split(".")[0] === "127")
     || (ipVersion === 6 && hostname === "::1");
-  if (!isLoopback) {
-    throw createHttpError(403, "Loopback Host required");
-  }
 }
 
 function parseRequestHost(hostHeader) {
@@ -404,6 +414,7 @@ function issueReadReceipt(serverState, evidence) {
 
   serverState.readReceipts.set(receipt, {
     ...evidence,
+    invalidated: false,
     recordPromise: null
   });
   while (serverState.readReceipts.size > MAX_READ_RECEIPTS) {
@@ -415,24 +426,38 @@ function issueReadReceipt(serverState, evidence) {
 
 async function recordReadReceipt(serverState, receipt) {
   const evidence = serverState.readReceipts.get(receipt);
-  if (!evidence) {
+  if (!evidence || evidence.invalidated) {
     throw createHttpError(403, "Read receipt is not available");
   }
 
   serverState.readReceipts.delete(receipt);
   serverState.readReceipts.set(receipt, evidence);
   if (!evidence.recordPromise) {
-    evidence.recordPromise = serverState.historyStore.record(evidence.canonicalPath);
+    evidence.recordPromise = serverState.historyStore.recordCanonical(evidence.canonicalPath);
   }
 
   const recordPromise = evidence.recordPromise;
   try {
     await recordPromise;
+    if (evidence.invalidated) {
+      await serverState.historyStore.remove(evidence.canonicalPath);
+      throw createHttpError(403, "Read receipt is not available");
+    }
   } catch (error) {
     if (evidence.recordPromise === recordPromise) {
       evidence.recordPromise = null;
     }
     throw error;
+  }
+}
+
+function invalidateReadReceipts(serverState, canonicalPath) {
+  for (const [receipt, evidence] of serverState.readReceipts) {
+    if (evidence.canonicalPath !== canonicalPath) {
+      continue;
+    }
+    evidence.invalidated = true;
+    serverState.readReceipts.delete(receipt);
   }
 }
 

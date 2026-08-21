@@ -25,17 +25,20 @@ async function main() {
     await verifyHistoryHttpBoundary();
   } else if (args.has("--history-receipt")) {
     await verifyHistoryReadReceipt();
+    await verifyHistoryPruneReceiptRace();
   } else if (args.has("--history-browser")) {
     await verifyHistoryBrowserOnly();
   } else if (args.has("--history-api")) {
     await verifyHistoryHttpBoundary();
     await verifyHistoryReadReceipt();
+    await verifyHistoryPruneReceiptRace();
     await verifyHistoryServerApi();
   } else {
     results.push(["pass", await verifyHistoryStore()]);
     await verifyServerApi();
     await verifyHistoryHttpBoundary();
     await verifyHistoryReadReceipt();
+    await verifyHistoryPruneReceiptRace();
     await verifyHistoryServerApi();
     await verifyCliSingleInstance();
 
@@ -280,6 +283,20 @@ async function verifyServerApi() {
 
 async function verifyHistoryHttpBoundary() {
   const context = await createLaunchContext(fixtureRoot);
+  let wildcardServer = null;
+  try {
+    wildcardServer = await startVerificationServer({ context, host: "0.0.0.0", port: 0 });
+  } catch (error) {
+    assert(
+      /loopback/i.test(error.message),
+      `non-loopback bind fails with a clear local-only error: ${error.message}`
+    );
+  }
+  if (wildcardServer) {
+    await wildcardServer.close();
+    throw new Error("startServer accepted wildcard bind host 0.0.0.0");
+  }
+
   const server = await startVerificationServer({ context, port: 0 });
   const baseUrl = `http://${server.host}:${server.port}`;
 
@@ -409,8 +426,12 @@ async function verifyHistoryReadReceipt() {
   await fs.promises.mkdir(projectB);
   const projectAReadme = path.join(projectA, "README.md");
   const projectBReadme = path.join(projectB, "README.md");
+  const replaceable = path.join(projectA, "replaceable.md");
+  const outsideTarget = path.join(projectB, "outside.md");
   await fs.promises.writeFile(projectAReadme, "# Project A\n");
   await fs.promises.writeFile(projectBReadme, "# Project B\n");
+  await fs.promises.writeFile(replaceable, "# Read Before Replacement\n");
+  await fs.promises.writeFile(outsideTarget, "# Outside Target Must Not Be Read\n");
 
   const context = await createLaunchContext(projectA);
   const server = await startVerificationServer({ context, port: 0 });
@@ -422,6 +443,44 @@ async function verifyHistoryReadReceipt() {
       typeof projectAFile.readReceipt === "string" && projectAFile.readReceipt.length >= 16,
       "successful file read returns an opaque receipt"
     );
+
+    const replaceableFile = await fetchJson(`${baseUrl}/api/file?path=replaceable.md`);
+    const canonicalReplaceable = await fs.promises.realpath(replaceable);
+    const canonicalOutsideTarget = await fs.promises.realpath(outsideTarget);
+    try {
+      await fs.promises.rm(replaceable);
+      await fs.promises.symlink(outsideTarget, replaceable);
+      const replacementRecord = await fetchJson(
+        `${baseUrl}/api/history/record`,
+        jsonPost({ receipt: replaceableFile.readReceipt })
+      );
+      strictAssert.equal(replacementRecord.entries[0].path, canonicalReplaceable);
+      strictAssert.equal(
+        replacementRecord.entries.some((entry) => entry.path === canonicalOutsideTarget),
+        false
+      );
+      const replacementSequence = replacementRecord.entries[0].sequence;
+      const replacementRetry = await fetchJson(
+        `${baseUrl}/api/history/record`,
+        jsonPost({ receipt: replaceableFile.readReceipt })
+      );
+      strictAssert.equal(replacementRetry.entries[0].sequence, replacementSequence);
+      strictAssert.equal(
+        replacementRetry.entries.filter((entry) => entry.path === canonicalReplaceable).length,
+        1
+      );
+      await assertJsonStatus(`${baseUrl}/api/file?path=replaceable.md`, {}, 403);
+      await assertJsonStatus(
+        `${baseUrl}/api/history/open`,
+        jsonPost({ path: canonicalReplaceable }),
+        403
+      );
+    } catch (error) {
+      if (!["EACCES", "EPERM", "ENOTSUP"].includes(error.code)) {
+        throw error;
+      }
+    }
+
     await assertJsonStatus(
       `${baseUrl}/api/history/record`,
       jsonPost({ path: "README.md" }),
@@ -465,6 +524,85 @@ async function verifyHistoryReadReceipt() {
 
     results.push(["pass", "Context-bound idempotent read receipts survive delayed record after retarget"]);
   } finally {
+    await server.close();
+    await fs.promises.rm(root, { recursive: true, force: true });
+  }
+}
+
+async function verifyHistoryPruneReceiptRace() {
+  const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), "danmd-history-prune-race-"));
+  const project = path.join(root, "project");
+  const stateDir = path.join(root, "state");
+  const stalePath = path.join(project, "stale.md");
+  await fs.promises.mkdir(project);
+  await fs.promises.writeFile(stalePath, "# Stale Receipt\n");
+  const canonicalStalePath = await fs.promises.realpath(stalePath);
+
+  const baseStore = createHistoryStore({ stateDir });
+  let delayNextRecord = false;
+  let releaseDelayedRecord = null;
+  let delayedRecordStarted = null;
+  let delayedRecordRequest = null;
+  const recordGate = new Promise((resolve) => {
+    releaseDelayedRecord = resolve;
+  });
+  const recordStarted = new Promise((resolve) => {
+    delayedRecordStarted = resolve;
+  });
+  const historyStore = {
+    ...baseStore,
+    recordCanonical(canonicalPath) {
+      if (delayNextRecord && canonicalPath === canonicalStalePath) {
+        delayNextRecord = false;
+        delayedRecordStarted();
+        return recordGate.then(() => baseStore.recordCanonical(canonicalPath));
+      }
+      return baseStore.recordCanonical(canonicalPath);
+    }
+  };
+  const context = await createLaunchContext(project);
+  const server = await startServer({ context, port: 0, historyStore });
+  const baseUrl = `http://${server.host}:${server.port}`;
+
+  try {
+    const seed = await fetchJson(`${baseUrl}/api/file?path=stale.md`);
+    await fetchJson(`${baseUrl}/api/history/record`, jsonPost({ receipt: seed.readReceipt }));
+    const delayedReceipt = await fetchJson(`${baseUrl}/api/file?path=stale.md`);
+    const afterPruneReceipt = await fetchJson(`${baseUrl}/api/file?path=stale.md`);
+
+    delayNextRecord = true;
+    delayedRecordRequest = rawJsonRequest(
+      `${baseUrl}/api/history/record`,
+      jsonPost({ receipt: delayedReceipt.readReceipt })
+    );
+    await recordStarted;
+    await fs.promises.rm(stalePath);
+
+    const prune = await assertJsonStatus(
+      `${baseUrl}/api/history/open`,
+      jsonPost({ path: canonicalStalePath }),
+      404
+    );
+    strictAssert.equal(prune.historyPruned, true);
+    strictAssert.equal(prune.entries.some((entry) => entry.path === canonicalStalePath), false);
+
+    const afterPruneResponse = await rawJsonRequest(
+      `${baseUrl}/api/history/record`,
+      jsonPost({ receipt: afterPruneReceipt.readReceipt })
+    );
+    releaseDelayedRecord();
+    const delayedResponse = await delayedRecordRequest;
+    strictAssert.equal(afterPruneResponse.status, 403);
+    strictAssert.equal(delayedResponse.status, 403);
+    strictAssert.equal(
+      (await fetchJson(`${baseUrl}/api/history`)).entries.some((entry) => entry.path === canonicalStalePath),
+      false
+    );
+
+    results.push(["pass", "History prune invalidates delayed and outstanding read receipts"]);
+  } finally {
+    releaseDelayedRecord?.();
+    await delayedRecordRequest?.catch(() => {});
     await server.close();
     await fs.promises.rm(root, { recursive: true, force: true });
   }
@@ -2616,6 +2754,25 @@ async function verifyHistoryBrowser(browser) {
     await page.waitForFunction((historyPath) =>
       document.querySelector(".rail-history")?.dataset.historyPath === historyPath,
     fixture.projectAReadme);
+
+    let releasePrePruneHistoryResponse;
+    const prePruneHistoryResponseGate = new Promise((resolve) => {
+      releasePrePruneHistoryResponse = resolve;
+    });
+    let prePruneHistoryResponseSeen;
+    const prePruneHistoryResponseStarted = new Promise((resolve) => {
+      prePruneHistoryResponseSeen = resolve;
+    });
+    const delayPrePruneHistoryResponse = async (route) => {
+      const upstream = await route.fetch();
+      prePruneHistoryResponseSeen();
+      await prePruneHistoryResponseGate;
+      await route.fulfill({ response: upstream });
+    };
+    await page.route("**/api/history/record", delayPrePruneHistoryResponse);
+    await openDocument(page, "README.md");
+    await prePruneHistoryResponseStarted;
+
     await fs.promises.rm(fixture.projectASameContextStale);
     let sameContextStaleOpenRequests = 0;
     const countSameContextStaleOpen = (request) => {
@@ -2643,6 +2800,17 @@ async function verifyHistoryBrowser(browser) {
     );
     strictAssert.equal((await fetchJson(`${baseUrl}/api/context`)).root, fixture.projectA);
     strictAssert.equal((await fetchJson(`${baseUrl}/api/health`)).ok, true);
+
+    const delayedPrePruneResponse = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === "/api/history/record");
+    releasePrePruneHistoryResponse();
+    await delayedPrePruneResponse;
+    await page.waitForTimeout(60);
+    await page.unroute("**/api/history/record", delayPrePruneHistoryResponse);
+    strictAssert.equal(
+      (await railPaths(page)).historyPaths.includes(fixture.projectASameContextStale),
+      false
+    );
 
     await page.waitForFunction(() => document.querySelectorAll(".rail-history").length >= 3);
     await page.locator("[data-rail-section='history']").scrollIntoViewIfNeeded();
@@ -2798,22 +2966,29 @@ async function verifyHistoryBrowser(browser) {
       strictAssert.equal((await fetchJson(`${baseUrl}/api/context`)).root, fixture.projectB);
       const historyLockState = await page.evaluate((openingPath) => ({
         readingCount: document.querySelectorAll(".rail-doc-main[data-doc-path]").length,
+        closeCount: document.querySelectorAll(".rail-doc-close[data-close-reading-doc]").length,
         relatedCount: document.querySelectorAll(".rail-related[data-doc-path]").length,
         readingDisabled: [...document.querySelectorAll(".rail-doc-main[data-doc-path]")]
+          .every((button) => button.disabled),
+        closeDisabled: [...document.querySelectorAll(".rail-doc-close[data-close-reading-doc]")]
           .every((button) => button.disabled),
         relatedDisabled: [...document.querySelectorAll(".rail-related[data-doc-path]")]
           .every((button) => button.disabled),
         historyDisabled: [...document.querySelectorAll(".rail-history")]
           .every((button) => button.disabled),
+        dropDisabled: document.querySelector(".reading-rail")?.getAttribute("aria-disabled") ?? null,
         openingBusy: [...document.querySelectorAll(".rail-history")]
           .find((button) => button.dataset.historyPath === openingPath)
           ?.getAttribute("aria-busy") ?? null
       }), fixture.projectBReadme);
       assert(historyLockState.readingCount > 0, "exclusive retarget covers a non-empty Reading list");
+      assert(historyLockState.closeCount > 0, "exclusive retarget covers Reading close controls");
       assert(historyLockState.relatedCount > 0, "exclusive retarget covers a non-empty Related list");
       strictAssert.equal(historyLockState.readingDisabled, true);
+      strictAssert.equal(historyLockState.closeDisabled, true);
       strictAssert.equal(historyLockState.relatedDisabled, true);
       strictAssert.equal(historyLockState.historyDisabled, true);
+      strictAssert.equal(historyLockState.dropDisabled, "true");
       strictAssert.equal(historyLockState.openingBusy, "true");
 
       let blockedNavigationRequests = 0;
@@ -3024,24 +3199,51 @@ async function verifyHistoryBrowser(browser) {
         body: JSON.stringify({ error: "Synthetic History service unavailable" })
       });
     };
+    const failedRetargetBody = await page.$("#markdown-body");
+    assert(failedRetargetBody, "failed retarget coherence captures the current Markdown body");
+    const failedRetargetBefore = await page.evaluate((root) => ({
+      activePath: document.querySelector(".rail-doc.is-current [data-doc-path]")?.dataset.docPath ?? "",
+      heading: document.querySelector(".markdown-body h1")?.textContent.trim() ?? "",
+      readingPaths: [...document.querySelectorAll(".rail-doc [data-doc-path]")]
+        .map((node) => node.getAttribute("data-doc-path")),
+      storedReadingPaths: JSON.parse(localStorage.getItem(`danmd:v1:${root}`) ?? "{}").readingList ?? []
+    }), fixture.projectA);
     await page.route("**/api/history/open", rejectTransientHistoryOpen);
+    let failedRetargetPendingState = null;
+    let blockedDropEvents = null;
     try {
       const transientOpenRequest = page.waitForRequest((request) =>
         new URL(request.url()).pathname === "/api/history/open",
       { timeout: 5000 });
+      await page.evaluate((historyPath) => {
+        [...document.querySelectorAll(".rail-history")]
+          .find((button) => button.dataset.historyPath === historyPath)
+          ?.focus();
+      }, fixture.projectBNotes);
       await clickHistoryPath(page, fixture.projectBNotes);
       await transientOpenRequest;
+      failedRetargetPendingState = await page.evaluate(() => ({
+        closeDisabled: [...document.querySelectorAll(".rail-doc-close[data-close-reading-doc]")]
+          .every((button) => button.disabled),
+        dropDisabled: document.querySelector(".reading-rail")?.getAttribute("aria-disabled") ?? null
+      }));
       await page.evaluate(() => {
         [...document.querySelectorAll(".reading-rail [data-doc-path]")]
           .find((button) => button.dataset.docPath === "guide.md")
           ?.click();
+        const close = [...document.querySelectorAll("[data-close-reading-doc]")]
+          .find((button) => button.dataset.closeReadingDoc === "guide.md");
+        if (close) {
+          close.disabled = false;
+          close.click();
+        }
       });
+      blockedDropEvents = await dropFilesOnRail(page, [{
+        name: "blocked-during-history.md",
+        type: "text/markdown",
+        content: "# This Drop Must Stay Blocked\n"
+      }]);
       await page.waitForTimeout(120);
-      await expectText(page, ".markdown-body h1", "Project A");
-      strictAssert.equal(
-        await page.locator(".rail-doc.is-current [data-doc-path]").getAttribute("data-doc-path"),
-        "README.md"
-      );
       releaseTransientHistoryOpen();
       await page.waitForFunction(() =>
         document.querySelector(".rail-history-status")?.textContent.includes("Synthetic History service unavailable"));
@@ -3050,7 +3252,37 @@ async function verifyHistoryBrowser(browser) {
       releaseTransientHistoryOpen();
       await page.unroute("**/api/history/open", rejectTransientHistoryOpen);
     }
-    strictAssert.equal(await page.locator(".rail-doc-main:disabled, .rail-related:disabled, .rail-history:disabled").count(), 0);
+    const failedRetargetAfter = await page.evaluate(({ root, historyPath }) => ({
+      activePath: document.querySelector(".rail-doc.is-current [data-doc-path]")?.dataset.docPath ?? "",
+      heading: document.querySelector(".markdown-body h1")?.textContent.trim() ?? "",
+      readingPaths: [...document.querySelectorAll(".rail-doc [data-doc-path]")]
+        .map((node) => node.getAttribute("data-doc-path")),
+      storedReadingPaths: JSON.parse(localStorage.getItem(`danmd:v1:${root}`) ?? "{}").readingList ?? [],
+      droppedAccepted: [...document.querySelectorAll(".rail-doc-name")]
+        .some((node) => node.textContent.trim() === "blocked-during-history.md"),
+      focusedHistoryPath: document.activeElement?.dataset.historyPath ?? null,
+      initiatingRowPresent: [...document.querySelectorAll(".rail-history")]
+        .some((row) => row.dataset.historyPath === historyPath),
+      currentRows: document.querySelectorAll(".rail-doc.is-current").length,
+      dropDisabled: document.querySelector(".reading-rail")?.getAttribute("aria-disabled") ?? null
+    }), { root: fixture.projectA, historyPath: fixture.projectBNotes });
+    strictAssert.equal(failedRetargetPendingState.closeDisabled, true);
+    strictAssert.equal(failedRetargetPendingState.dropDisabled, "true");
+    assert(blockedDropEvents.every((event) => event.defaultPrevented), "pending retarget prevents browser file-drop navigation");
+    strictAssert.deepEqual(failedRetargetAfter.readingPaths, failedRetargetBefore.readingPaths);
+    strictAssert.deepEqual(failedRetargetAfter.storedReadingPaths, failedRetargetBefore.storedReadingPaths);
+    strictAssert.equal(failedRetargetAfter.activePath, failedRetargetBefore.activePath);
+    strictAssert.equal(failedRetargetAfter.heading, failedRetargetBefore.heading);
+    strictAssert.equal(failedRetargetAfter.droppedAccepted, false);
+    strictAssert.equal(failedRetargetAfter.initiatingRowPresent, true);
+    strictAssert.equal(failedRetargetAfter.focusedHistoryPath, fixture.projectBNotes);
+    strictAssert.equal(failedRetargetAfter.currentRows, 1);
+    strictAssert.equal(failedRetargetAfter.dropDisabled, null);
+    assert(
+      await failedRetargetBody.evaluate((node) => node.isConnected && node === document.querySelector("#markdown-body")),
+      "failed retarget preserves the exact rendered Markdown body node"
+    );
+    strictAssert.equal(await page.locator(".rail-doc-main:disabled, .rail-doc-close:disabled, .rail-related:disabled, .rail-history:disabled").count(), 0);
     await openDocument(page, "guide.md");
     await page.waitForFunction((historyPath) =>
       document.querySelector(".rail-history")?.dataset.historyPath === historyPath,
@@ -3299,8 +3531,9 @@ async function verifyRelatedDocsWorkspace(browser, baseUrl, fixture) {
     const afterMissingOpen = await railPaths(page);
     assert(!afterMissingOpen.readingPaths.includes("disappearing.md"), "missing Related document does not enter Reading after failed load");
 
-    await page.evaluate(({ root, activePath }) => {
-      localStorage.setItem(`danmd:v1:${root}`, JSON.stringify({
+    const rootContext = await fetchJson(`${baseUrl}/api/context`);
+    await page.evaluate(({ storageRoot, activePath }) => {
+      localStorage.setItem(`danmd:v1:${storageRoot}`, JSON.stringify({
         readingList: [activePath],
         openDocs: [activePath],
         activePath,
@@ -3309,7 +3542,7 @@ async function verifyRelatedDocsWorkspace(browser, baseUrl, fixture) {
         readingPreference: "standard"
       }));
     }, {
-      root: fixture.root,
+      storageRoot: rootContext.canonicalRoot,
       activePath: "openspec/changes/checkout-routing/proposal.md"
     });
     await page.reload({ waitUntil: "networkidle" });

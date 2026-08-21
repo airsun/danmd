@@ -24,20 +24,14 @@ export function createHistoryStore({
 
   const list = () => mutationQueue.then(async () => cloneEntries((await load()).entries));
   const has = (canonicalPath) => list().then((entries) => entries.some((entry) => entry.path === canonicalPath));
-  const record = (absolutePath) => enqueue(async (snapshot) => {
-    const canonicalPath = await fileSystem.realpath(absolutePath);
-    const sequence = snapshot.nextSequence;
-    const next = {
-      version: HISTORY_VERSION,
-      nextSequence: sequence + 1,
-      entries: [
-        { path: canonicalPath, openedAt: now().toISOString(), sequence },
-        ...snapshot.entries.filter((entry) => entry.path !== canonicalPath)
-      ].slice(0, maxEntries)
-    };
-    await persist(next);
-    return next;
-  });
+  const record = (absolutePath) => enqueue(async (snapshot) =>
+    recordPath(snapshot, await fileSystem.realpath(absolutePath)));
+  const recordCanonical = (canonicalPath) => {
+    if (typeof canonicalPath !== "string" || !path.isAbsolute(canonicalPath)) {
+      return Promise.reject(new Error("Expected an absolute canonical History path"));
+    }
+    return enqueue((snapshot) => recordPath(snapshot, canonicalPath));
+  };
   const remove = (canonicalPath) => enqueue(async (snapshot) => {
     const entries = snapshot.entries.filter((entry) => entry.path !== canonicalPath);
     if (entries.length === snapshot.entries.length) {
@@ -49,7 +43,21 @@ export function createHistoryStore({
     return next;
   });
 
-  return { list, record, has, remove };
+  return { list, record, recordCanonical, has, remove };
+
+  async function recordPath(snapshot, canonicalPath) {
+    const sequence = snapshot.nextSequence;
+    const next = {
+      version: HISTORY_VERSION,
+      nextSequence: sequence + 1,
+      entries: [
+        { path: canonicalPath, openedAt: now().toISOString(), sequence },
+        ...snapshot.entries.filter((entry) => entry.path !== canonicalPath)
+      ].slice(0, maxEntries)
+    };
+    await persist(next);
+    return next;
+  }
 
   async function loadSnapshot() {
     let raw;

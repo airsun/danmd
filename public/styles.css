@@ -458,6 +458,7 @@ button {
 }
 
 .rail-doc-main:disabled,
+.rail-doc-close:disabled,
 .rail-related:disabled,
 .rail-history:disabled,
 .rail-history[aria-busy="true"] {

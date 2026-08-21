@@ -212,6 +212,8 @@ async function openHistoryOnServer(button) {
   state.historyOpenPending = true;
   state.historyOpeningPath = historyPath;
   state.loadRun += 1;
+  state.dropRun += 1;
+  clearDropFeedback();
   refreshHistorySection();
   syncHistoryTransitionControls();
   try {
@@ -223,6 +225,9 @@ async function openHistoryOnServer(button) {
     if (openRun !== state.historyOpenRun) {
       return;
     }
+    if (error.payload?.historyPruned) {
+      state.historySyncRun += 1;
+    }
     if (error.payload?.entries) {
       state.historyEntries = error.payload.entries;
     }
@@ -232,6 +237,7 @@ async function openHistoryOnServer(button) {
     state.historyOpeningPath = null;
     refreshHistorySection();
     syncHistoryTransitionControls();
+    focusHistoryEntry(historyPath);
   }
 }
 
@@ -682,7 +688,7 @@ function renderReadingEntry(file) {
           <span class="rail-doc-path">${escapeHtml(displayPath)}</span>
         </span>
       </button>
-      <button class="rail-doc-close" data-close-reading-doc="${escapeAttr(file.path)}" type="button" aria-label="${escapeAttr(`Close ${file.name}`)}">${renderCloseIcon("rail-close-icon")}</button>
+      <button class="rail-doc-close" data-close-reading-doc="${escapeAttr(file.path)}" type="button" aria-label="${escapeAttr(`Close ${file.name}`)}"${state.historyOpenPending ? " disabled" : ""}>${renderCloseIcon("rail-close-icon")}</button>
     </div>
   `;
 }
@@ -751,10 +757,22 @@ function refreshHistorySection() {
 
 function syncHistoryTransitionControls() {
   for (const button of document.querySelectorAll(
-    ".rail-doc-main[data-doc-path], .rail-related[data-doc-path], .rail-history[data-history-path]"
+    ".rail-doc-main[data-doc-path], .rail-doc-close[data-close-reading-doc], .rail-related[data-doc-path], .rail-history[data-history-path]"
   )) {
     button.disabled = state.historyOpenPending;
   }
+  const rail = document.querySelector(".reading-rail");
+  if (state.historyOpenPending) {
+    rail?.setAttribute("aria-disabled", "true");
+  } else {
+    rail?.removeAttribute("aria-disabled");
+  }
+}
+
+function focusHistoryEntry(historyPath) {
+  const button = [...document.querySelectorAll(".rail-history[data-history-path]")]
+    .find((entry) => entry.dataset.historyPath === historyPath);
+  button?.focus({ preventScroll: true });
 }
 
 function relatedDocumentSuggestions() {
@@ -2007,7 +2025,9 @@ function handleClick(event) {
 
   const closeReadingButton = event.target.closest("[data-close-reading-doc]");
   if (closeReadingButton) {
-    closeReadingDocument(closeReadingButton.dataset.closeReadingDoc);
+    if (!state.historyOpenPending) {
+      closeReadingDocument(closeReadingButton.dataset.closeReadingDoc);
+    }
     return;
   }
 
@@ -2093,6 +2113,9 @@ function handleFileDragEnter(event) {
   }
 
   event.preventDefault();
+  if (state.historyOpenPending) {
+    return;
+  }
   const rail = dropRailForTarget(event.target);
   if (!rail) {
     return;
@@ -2108,6 +2131,9 @@ function handleFileDragOver(event) {
   }
 
   event.preventDefault();
+  if (state.historyOpenPending) {
+    return;
+  }
   if (event.dataTransfer) {
     event.dataTransfer.dropEffect = "copy";
   }
@@ -2124,6 +2150,9 @@ function handleFileDragLeave(event) {
   }
 
   event.preventDefault();
+  if (state.historyOpenPending) {
+    return;
+  }
   const rail = dropRailForTarget(event.target);
   if (rail && !(event.relatedTarget instanceof Node && rail.contains(event.relatedTarget))) {
     updateRailDropFeedback(rail);
@@ -2136,6 +2165,9 @@ function handleFileDrop(event) {
   }
 
   event.preventDefault();
+  if (state.historyOpenPending) {
+    return;
+  }
   const rail = dropRailForTarget(event.target);
   if (!rail) {
     return;
@@ -2179,6 +2211,9 @@ function clearDropFeedback() {
 }
 
 async function openDroppedFiles(fileList, dropRun) {
+  if (state.historyOpenPending || dropRun !== state.dropRun) {
+    return;
+  }
   const files = Array.from(fileList ?? []);
   if (files.length !== 1) {
     showDropError("Drop one file");
@@ -2277,6 +2312,9 @@ function showDropError(message) {
 }
 
 function closeReadingDocument(filePath) {
+  if (state.historyOpenPending) {
+    return;
+  }
   const index = state.readingList.indexOf(filePath);
   if (index === -1) {
     return;

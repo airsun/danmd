@@ -2123,8 +2123,16 @@ async function createHistoryBrowserFixture() {
   await fs.promises.mkdir(projectB, { recursive: true });
 
   await fs.promises.writeFile(path.join(projectA, "README.md"), "# Project A\n\nHistory fixture default.\n");
-  await fs.promises.writeFile(path.join(projectA, "guide.md"), "# Guide\n\nHistory fixture guide.\n");
+  await fs.promises.writeFile(path.join(projectA, "guide.md"), [
+    "# Guide",
+    "",
+    "History fixture guide.",
+    "",
+    ...Array.from({ length: 48 }, (_, index) => `Guide paragraph ${index + 1}. This keeps scroll restoration observable in History acceptance.`),
+    ""
+  ].join("\n"));
   await fs.promises.writeFile(path.join(projectA, "slow.md"), "# Slow\n\nHistory fixture delayed document.\n");
+  await fs.promises.writeFile(path.join(projectA, "stale.md"), "# Stale\n\nHistory fixture stale document.\n");
   await fs.promises.writeFile(path.join(projectA, "View.tsx"), [
     "export default function View() {",
     "  return <main><h1>History View</h1><p>Persistent TSX fixture.</p></main>;",
@@ -2137,7 +2145,10 @@ async function createHistoryBrowserFixture() {
     root,
     projectA: await fs.promises.realpath(projectA),
     projectAReadme: await fs.promises.realpath(path.join(projectA, "README.md")),
-    projectB: await fs.promises.realpath(projectB)
+    projectAGuide: await fs.promises.realpath(path.join(projectA, "guide.md")),
+    projectAStale: await fs.promises.realpath(path.join(projectA, "stale.md")),
+    projectB: await fs.promises.realpath(projectB),
+    projectBReadme: await fs.promises.realpath(path.join(projectB, "README.md"))
   };
 }
 
@@ -2366,7 +2377,241 @@ async function verifyHistoryBrowser(browser) {
     assert(visibleHistoryRows >= 3, `desktop History capture shows at least three rows (${visibleHistoryRows})`);
     await page.screenshot({ path: "/tmp/danmd-history-desktop.png", fullPage: false });
 
-    results.push(["pass", "History rail same-context recording, retry isolation, latest-load ordering, and targeted refresh"]);
+    await page.evaluate((root) => {
+      const key = `danmd:v1:${root}`;
+      const stored = JSON.parse(localStorage.getItem(key) ?? "{}");
+      localStorage.setItem(key, JSON.stringify({
+        ...stored,
+        readingList: ["README.md", "guide.md"],
+        openDocs: ["README.md", "guide.md"],
+        activePath: "README.md",
+        readingPreference: "standard"
+      }));
+    }, fixture.projectA);
+
+    await fetchJson(`${baseUrl}/api/open`, jsonPost({ targetPath: fixture.projectB }));
+    await page.reload({ waitUntil: "networkidle" });
+    await expectText(page, ".markdown-body h1", "Project B");
+    await page.waitForFunction((historyPath) =>
+      document.querySelector(".rail-history")?.dataset.historyPath === historyPath,
+    fixture.projectBReadme);
+    strictAssert.deepEqual((await railPaths(page)).readingPaths, ["README.md"]);
+
+    await page.evaluate((root) => {
+      const key = `danmd:v1:${root}`;
+      const stored = JSON.parse(localStorage.getItem(key) ?? "{}");
+      localStorage.setItem(key, JSON.stringify({
+        ...stored,
+        readingList: ["README.md"],
+        openDocs: ["README.md"],
+        activePath: "README.md",
+        readingPreference: "standard"
+      }));
+    }, fixture.projectB);
+
+    await fetchJson(`${baseUrl}/api/open`, jsonPost({ targetPath: fixture.projectA }));
+    await page.reload({ waitUntil: "networkidle" });
+    await expectText(page, ".markdown-body h1", "Project A");
+    await page.waitForFunction((historyPath) =>
+      document.querySelector(".rail-history")?.dataset.historyPath === historyPath,
+    fixture.projectAReadme);
+    strictAssert.deepEqual((await railPaths(page)).readingPaths, ["README.md", "guide.md"]);
+
+    await openDocument(page, "stale.md");
+    await page.waitForFunction((historyPath) =>
+      document.querySelector(".rail-history")?.dataset.historyPath === historyPath,
+    fixture.projectAStale);
+    await openDocument(page, "README.md");
+    await page.waitForFunction((historyPath) =>
+      document.querySelector(".rail-history")?.dataset.historyPath === historyPath,
+    fixture.projectAReadme);
+    await fs.promises.rm(fixture.projectAStale);
+
+    let releaseCrossProjectOpen;
+    const crossProjectOpenGate = new Promise((resolve) => {
+      releaseCrossProjectOpen = resolve;
+    });
+    const delayCrossProjectOpen = async (route) => {
+      await crossProjectOpenGate;
+      await route.continue();
+    };
+    await page.route("**/api/history/open", delayCrossProjectOpen);
+    const historyBeforeCrossProjectOpen = (await railPaths(page)).historyPaths;
+    const originalUrl = page.url();
+    const originalPageCount = browserContext.pages().length;
+    const crossProjectReload = page.waitForNavigation({ waitUntil: "domcontentloaded" });
+    const crossProjectOpenRequest = page.waitForRequest((request) =>
+      new URL(request.url()).pathname === "/api/history/open",
+    { timeout: 5000 });
+    await clickHistoryPath(page, fixture.projectBReadme);
+    try {
+      await crossProjectOpenRequest;
+      strictAssert.deepEqual((await railPaths(page)).historyPaths, historyBeforeCrossProjectOpen);
+      strictAssert.equal((await fetchJson(`${baseUrl}/api/context`)).root, fixture.projectA);
+      strictAssert.equal(await page.locator(`[data-history-path="${fixture.projectBReadme}"]`).getAttribute("aria-busy"), "true");
+    } finally {
+      releaseCrossProjectOpen();
+    }
+    await crossProjectReload;
+    await page.waitForFunction((root) => document.querySelector(".reading-doc-path")?.textContent.includes("README.md")
+      && localStorage.getItem(`danmd:v1:${root}`) !== null, fixture.projectB);
+    await page.unroute("**/api/history/open", delayCrossProjectOpen);
+    await expectText(page, ".markdown-body h1", "Project B");
+    await page.waitForFunction((historyPath) =>
+      document.querySelector(".rail-history")?.dataset.historyPath === historyPath,
+    fixture.projectBReadme);
+    strictAssert.equal(page.url(), originalUrl);
+    strictAssert.equal(browserContext.pages().length, originalPageCount);
+    strictAssert.equal((await fetchJson(`${baseUrl}/api/context`)).root, fixture.projectB);
+    strictAssert.equal(await page.locator(".rail-history.is-current").count(), 1);
+    strictAssert.deepEqual((await railPaths(page)).readingPaths, ["README.md"]);
+    strictAssert.equal((await fetchJson(`${baseUrl}/api/history`)).entries[0].path, fixture.projectBReadme);
+
+    await clickHistoryPath(page, fixture.projectAStale);
+    await page.waitForFunction(() => document.querySelector(".rail-history-status")?.textContent.includes("History file no longer exists"));
+    await expectText(page, ".markdown-body h1", "Project B");
+    strictAssert.equal(
+      await page.locator(".rail-doc.is-current [data-doc-path]").getAttribute("data-doc-path"),
+      "README.md"
+    );
+    strictAssert.equal((await railPaths(page)).historyPaths.includes(fixture.projectAStale), false);
+    strictAssert.equal((await fetchJson(`${baseUrl}/api/history`)).entries.some((entry) => entry.path === fixture.projectAStale), false);
+    strictAssert.equal((await fetchJson(`${baseUrl}/api/health`)).ok, true);
+    strictAssert.equal(browserContext.pages().length, originalPageCount);
+
+    const projectAReload = page.waitForNavigation({ waitUntil: "domcontentloaded" });
+    await clickHistoryPath(page, fixture.projectAReadme);
+    await projectAReload;
+    await page.waitForFunction((root) => document.querySelector(".reading-doc-path")?.textContent.includes("README.md")
+      && localStorage.getItem(`danmd:v1:${root}`) !== null, fixture.projectA);
+    await expectText(page, ".markdown-body h1", "Project A");
+    await page.waitForFunction((historyPath) =>
+      document.querySelector(".rail-history")?.dataset.historyPath === historyPath,
+    fixture.projectAReadme);
+    strictAssert.equal(page.url(), originalUrl);
+    strictAssert.equal((await fetchJson(`${baseUrl}/api/context`)).root, fixture.projectA);
+    strictAssert.equal(await page.locator(".rail-history.is-current").count(), 1);
+    strictAssert.deepEqual((await railPaths(page)).readingPaths, ["README.md", "guide.md"]);
+    strictAssert.equal((await fetchJson(`${baseUrl}/api/history`)).entries[0].path, fixture.projectAReadme);
+
+    await openDocument(page, "guide.md");
+    await page.waitForFunction((historyPath) =>
+      document.querySelector(".rail-history")?.dataset.historyPath === historyPath,
+    fixture.projectAGuide);
+    const guideSavedScrollY = await page.evaluate(() => {
+      window.scrollTo(0, Math.min(420, document.documentElement.scrollHeight - window.innerHeight));
+      return Math.round(window.scrollY);
+    });
+    assert(guideSavedScrollY > 0, "History Zen acceptance has a nonzero destination scroll position");
+    await openDocument(page, "README.md");
+    await page.waitForFunction((historyPath) =>
+      document.querySelector(".rail-history")?.dataset.historyPath === historyPath,
+    fixture.projectAReadme);
+    await page.click(".zen-mode-button");
+    await assertReadingPreference(page, "zen");
+    const zenDocumentBeforeHistoryOpen = await page.evaluate(() => {
+      const body = document.querySelector(".markdown-body").getBoundingClientRect();
+      return { left: Math.round(body.left), width: Math.round(body.width) };
+    });
+    await page.dispatchEvent(".zen-left-intent", "pointerover");
+    await page.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "rail");
+    await page.waitForFunction(() => document.querySelector(".reading-rail").getBoundingClientRect().left >= 0);
+    const zenRailBeforeHistoryOpen = await readZenChromeLayout(page);
+    assert(zenRailBeforeHistoryOpen.railVisible, "desktop Zen reveals History through the Reading rail");
+    assert(!zenRailBeforeHistoryOpen.barVisible, "desktop Zen History access does not expose the top bar");
+    assert(await page.locator("[data-rail-section='history']").isVisible(), "desktop Zen History section is reachable");
+    let sameContextHistoryOpenRequests = 0;
+    const countSameContextHistoryOpen = (request) => {
+      if (new URL(request.url()).pathname === "/api/history/open") {
+        sameContextHistoryOpenRequests += 1;
+      }
+    };
+    page.on("request", countSameContextHistoryOpen);
+    await clickHistoryPath(page, fixture.projectAGuide);
+    await waitForDocPath(page, "guide.md");
+    page.off("request", countSameContextHistoryOpen);
+    strictAssert.equal(sameContextHistoryOpenRequests, 0);
+    await page.waitForFunction(() => document.documentElement.dataset.zenChromeExposure === "idle");
+    await assertScrollRestored(page, guideSavedScrollY, "same-context History preserves existing destination scroll restoration");
+    const zenDocumentAfterHistoryOpen = await page.evaluate(() => {
+      const body = document.querySelector(".markdown-body").getBoundingClientRect();
+      return { left: Math.round(body.left), width: Math.round(body.width) };
+    });
+    strictAssert.deepEqual(zenDocumentAfterHistoryOpen, zenDocumentBeforeHistoryOpen);
+    assert(!(await readZenChromeLayout(page)).barVisible, "same-context History load leaves the desktop Zen top bar hidden");
+    await page.waitForFunction((historyPath) =>
+      document.querySelector(".rail-history")?.dataset.historyPath === historyPath,
+    fixture.projectAGuide);
+    await page.dispatchEvent(".zen-left-intent", "pointerover");
+    await page.waitForFunction(() => document.querySelector(".reading-rail").getBoundingClientRect().left >= 0);
+    await page.click(".rail-pin-button");
+    await page.locator("[data-rail-section='history']").scrollIntoViewIfNeeded();
+    const pinnedHistoryLayout = await readZenChromeLayout(page);
+    assert(pinnedHistoryLayout.railVisible, "pinned desktop Zen keeps History visible");
+    assert(!pinnedHistoryLayout.barVisible, "pinned desktop Zen History does not expose the top bar");
+    await waitForCompositorSettle(page);
+    await page.screenshot({ path: "/tmp/danmd-history-zen.png", fullPage: false });
+
+    const mobileHistoryContext = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      colorScheme: "light"
+    });
+    const mobileHistoryPage = await mobileHistoryContext.newPage();
+    try {
+      await mobileHistoryPage.goto(baseUrl, { waitUntil: "networkidle" });
+      await expectText(mobileHistoryPage, ".markdown-body h1", "Project A");
+      await mobileHistoryPage.waitForFunction(() => document.querySelectorAll(".rail-history").length >= 3);
+      await mobileHistoryPage.click(".zen-mode-button");
+      await assertReadingPreference(mobileHistoryPage, "zen");
+      await mobileHistoryPage.click(".zen-top-intent");
+      await mobileHistoryPage.click(".mobile-rail-button");
+      await mobileHistoryPage.waitForFunction(() => document.documentElement.dataset.mobileRailOpen === "true");
+      await mobileHistoryPage.locator("[data-rail-section='history']").scrollIntoViewIfNeeded();
+      const mobileHistoryLayout = await mobileHistoryPage.evaluate(() => {
+        const rail = document.querySelector(".reading-rail");
+        const scroll = document.querySelector(".rail-scroll");
+        const backdrop = document.querySelector(".rail-backdrop");
+        const railRect = rail.getBoundingClientRect();
+        const backdropRect = backdrop.getBoundingClientRect();
+        const insideHorizontally = (element) => {
+          const rect = element.getBoundingClientRect();
+          return rect.left >= railRect.left - 1 && rect.right <= railRect.right + 1;
+        };
+        return {
+          viewport: [window.innerWidth, window.innerHeight],
+          headingLabels: [...document.querySelectorAll(".rail-heading-label")].map((node) => node.textContent.trim()),
+          headingsFit: [...document.querySelectorAll(".rail-heading")].every(insideHorizontally),
+          historyRowsFit: [...document.querySelectorAll(".rail-history")].every(insideHorizontally),
+          railFits: railRect.left >= -1 && railRect.right <= window.innerWidth + 1,
+          railHasNoHorizontalOverflow: scroll.scrollWidth <= scroll.clientWidth + 1,
+          backdropOutsideRail: backdropRect.left >= railRect.right - 1,
+          nestedScrollContainers: [...scroll.querySelectorAll("*")].filter((element) => {
+            const overflowY = getComputedStyle(element).overflowY;
+            return overflowY === "auto" || overflowY === "scroll";
+          }).length
+        };
+      });
+      strictAssert.deepEqual(mobileHistoryLayout.viewport, [390, 844]);
+      strictAssert.deepEqual(mobileHistoryLayout.headingLabels, ["Reading", "Related", "History"]);
+      assert(mobileHistoryLayout.headingsFit, "mobile Reading, Related, and History headings fit inside the drawer");
+      assert(mobileHistoryLayout.historyRowsFit, "every mobile History row stays inside the drawer");
+      assert(mobileHistoryLayout.railFits && mobileHistoryLayout.railHasNoHorizontalOverflow, "mobile History drawer has no horizontal overflow");
+      assert(mobileHistoryLayout.backdropOutsideRail, "mobile backdrop remains outside the History drawer");
+      strictAssert.equal(mobileHistoryLayout.nestedScrollContainers, 0);
+      await waitForCompositorSettle(mobileHistoryPage);
+      await mobileHistoryPage.screenshot({ path: "/tmp/danmd-history-mobile.png", fullPage: false });
+      await clickHistoryPath(mobileHistoryPage, fixture.projectAGuide);
+      await waitForDocPath(mobileHistoryPage, "guide.md");
+      await mobileHistoryPage.waitForFunction(() => document.documentElement.dataset.mobileRailOpen === "false");
+      await assertReadingPreference(mobileHistoryPage, "zen");
+      assert(!(await readMobileZenChrome(mobileHistoryPage)).railVisible, "mobile History document load closes the drawer");
+    } finally {
+      await mobileHistoryPage.close();
+      await mobileHistoryContext.close();
+    }
+
+    results.push(["pass", "History rail recording, cross-project reuse, stale pruning, and Zen/mobile access"]);
   } finally {
     await page.close();
     await browserContext.close();
@@ -2516,6 +2761,17 @@ async function railPaths(page) {
     historyContextPaths: [...document.querySelectorAll(".rail-history[data-history-context-path]")]
       .map((node) => node.getAttribute("data-history-context-path"))
   }));
+}
+
+async function clickHistoryPath(page, targetPath) {
+  await page.evaluate((historyPath) => {
+    const button = [...document.querySelectorAll("[data-history-path]")]
+      .find((candidate) => candidate.dataset.historyPath === historyPath);
+    if (!button) {
+      throw new Error(`Missing History entry: ${historyPath}`);
+    }
+    button.click();
+  }, targetPath);
 }
 
 async function assertNoTsxPreviewRuntimeSurface(page, label) {

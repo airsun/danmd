@@ -179,6 +179,35 @@ async function loadHistory() {
   refreshHistorySection();
 }
 
+async function openHistoryEntry(button) {
+  const contextPath = button.dataset.historyContextPath;
+  if (contextPath) {
+    await loadDocument(contextPath, { restoreScroll: true });
+    return;
+  }
+
+  const syncRun = ++state.historySyncRun;
+  state.historyStatus = null;
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  try {
+    await postJson("/api/history/open", { path: button.dataset.historyPath });
+    window.location.reload();
+  } catch (error) {
+    if (syncRun === state.historySyncRun && error.payload?.entries) {
+      state.historyEntries = error.payload.entries;
+    }
+    if (syncRun === state.historySyncRun) {
+      state.historyStatus = error.message;
+      refreshHistorySection();
+    }
+    if (button.isConnected) {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+    }
+  }
+}
+
 function queueHistoryRecord(filePath) {
   state.historyRecordQueue = state.historyRecordQueue
     .catch(() => {})
@@ -1930,6 +1959,12 @@ function handleClick(event) {
   const closeReadingButton = event.target.closest("[data-close-reading-doc]");
   if (closeReadingButton) {
     closeReadingDocument(closeReadingButton.dataset.closeReadingDoc);
+    return;
+  }
+
+  const historyButton = event.target.closest("[data-history-path]");
+  if (historyButton) {
+    openHistoryEntry(historyButton);
     return;
   }
 

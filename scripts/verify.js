@@ -869,6 +869,8 @@ async function verifyBrowser() {
       const identityRect = docIdentity.getBoundingClientRect();
       const preferencesRect = preferences.getBoundingClientRect();
       const bodyRect = body.getBoundingClientRect();
+      const bodyStyle = getComputedStyle(body);
+      const bodyContentLeft = bodyRect.left + Number.parseFloat(bodyStyle.paddingLeft);
       return {
         sectionStatusCount: document.querySelectorAll("#section-status").length,
         currentDocButtonCount: document.querySelectorAll(".current-doc-button").length,
@@ -896,8 +898,10 @@ async function verifyBrowser() {
         railRight: Math.round(railRect.right),
         railHeadingTop: Math.round(railHeadingRect.top),
         railDocTop: Math.round(railDocRect.top),
+        identityLeft: Math.round(identityRect.left),
         identityTop: Math.round(identityRect.top),
         preferencesRight: Math.round(preferencesRect.right),
+        bodyContentLeft: Math.round(bodyContentLeft),
         bodyTop: Math.round(bodyRect.top)
       };
     });
@@ -923,9 +927,39 @@ async function verifyBrowser() {
     assert(initialBarState.barRight - initialBarState.readerRight <= 32, "reading bar only uses a modest right safety bleed");
     assert(initialBarState.railRight <= initialBarState.barLeft, "reading rail remains outside the reading bar area");
     assert(Math.abs(initialBarState.barBottom - initialBarState.lineBottom) <= 1, "reading progress sits on the bottom edge of the batch4 bar");
+    assert(
+      initialBarState.bodyContentLeft - initialBarState.readerLeft >= 56
+        && initialBarState.bodyContentLeft - initialBarState.readerLeft <= 72,
+      "desktop reading content uses a compact leading gutter after the rail"
+    );
+    assert(
+      Math.abs(initialBarState.identityLeft - initialBarState.bodyContentLeft) <= 2,
+      "reading bar identity shares the document content left edge"
+    );
     assert(initialBarState.identityTop < initialBarState.bodyTop, "reader column identity sits above the Markdown content");
     assert(initialBarState.preferencesRight <= initialBarState.barRight, "desktop reader preferences stay inside the reading bar");
     assert(initialBarState.railDocTop > initialBarState.railHeadingTop, "reading rail document list follows the rail section heading");
+    await page.setViewportSize({ width: 681, height: 940 });
+    const compactDesktopState = await page.evaluate(() => {
+      const body = document.querySelector(".markdown-body");
+      const identity = document.querySelector(".reading-doc-identity");
+      const preferences = document.querySelector(".reader-preferences");
+      const bodyRect = body.getBoundingClientRect();
+      const bodyStyle = getComputedStyle(body);
+      return {
+        bodyContentWidth: Math.round(
+          bodyRect.width
+          - Number.parseFloat(bodyStyle.paddingLeft)
+          - Number.parseFloat(bodyStyle.paddingRight)
+        ),
+        controlsGap: Math.round(preferences.getBoundingClientRect().left - identity.getBoundingClientRect().right),
+        pageFits: document.documentElement.scrollWidth <= window.innerWidth + 1
+      };
+    });
+    assert(compactDesktopState.bodyContentWidth >= 260, "compact desktop keeps a usable prose width above the mobile breakpoint");
+    assert(compactDesktopState.controlsGap >= 8, "compact desktop keeps reading controls clear of document identity");
+    assert(compactDesktopState.pageFits, "compact desktop left alignment does not create page overflow");
+    await page.setViewportSize({ width: 1440, height: 940 });
     const initialRailState = await page.evaluate(() => {
       const readingPaths = [...document.querySelectorAll(".rail-doc [data-doc-path]")]
         .map((node) => node.getAttribute("data-doc-path"));
@@ -1547,14 +1581,37 @@ async function verifyBrowser() {
       const table = document.querySelector(".markdown-table");
       const scroll = document.querySelector(".table-scroll");
       const header = document.querySelector(".markdown-table thead th");
+      const body = document.querySelector(".markdown-body");
+      const figure = document.querySelector(".table-figure");
+      const reader = document.querySelector(".reader");
+      const bodyRect = body.getBoundingClientRect();
+      const figureRect = figure.getBoundingClientRect();
+      const readerRect = reader.getBoundingClientRect();
+      const bodyStyle = getComputedStyle(body);
+      const bodyContentLeft = bodyRect.left + Number.parseFloat(bodyStyle.paddingLeft);
+      const bodyContentWidth = bodyRect.width
+        - Number.parseFloat(bodyStyle.paddingLeft)
+        - Number.parseFloat(bodyStyle.paddingRight);
       return {
         pageFits: document.documentElement.scrollWidth <= window.innerWidth + 1,
         tableBorder: getComputedStyle(table).borderCollapse,
         scrollOverflowX: getComputedStyle(scroll).overflowX,
-        headerBackground: getComputedStyle(header).backgroundColor
+        headerBackground: getComputedStyle(header).backgroundColor,
+        bodyWidth: Math.round(bodyRect.width),
+        bodyContentWidth: Math.round(bodyContentWidth),
+        figureWidth: Math.round(figureRect.width),
+        figureLeftOffset: Math.round(Math.abs(figureRect.left - bodyContentLeft)),
+        figureRightGutter: Math.round(readerRect.right - figureRect.right)
       };
     });
     assert(inlineTableState.pageFits, "inline tables do not create page-level horizontal overflow");
+    assert(inlineTableState.bodyWidth <= 722, "wide figures preserve the readable prose measure");
+    assert(
+      inlineTableState.figureWidth >= inlineTableState.bodyContentWidth + 180,
+      "wide tables use substantially more of the desktop reader width"
+    );
+    assert(inlineTableState.figureLeftOffset <= 2, "wide tables retain the prose left edge");
+    assert(inlineTableState.figureRightGutter >= 24, "wide tables retain a desktop right gutter");
     assertEqual(inlineTableState.tableBorder, "separate", "inline table keeps visible cell boundaries");
     assert(inlineTableState.scrollOverflowX === "auto" || inlineTableState.scrollOverflowX === "scroll", "wide table overflow is contained");
     assert(inlineTableState.headerBackground !== "rgba(0, 0, 0, 0)", "inline table header is visually distinct");

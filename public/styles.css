@@ -75,6 +75,11 @@
   --zen-bar-height: 48px;
   --zen-rail-max: 296px;
   --reader-max: 45rem;
+  --reader-wide-max: 64rem;
+  --reader-layout-offset: var(--rail-width);
+  --reader-leading-gutter: clamp(1rem, 2.5vw, 2rem);
+  --reader-content-inset: calc(var(--reader-leading-gutter) + 2rem);
+  --reader-trailing-gutter: var(--reader-leading-gutter);
   --bar-height: 3.25rem;
   font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
 }
@@ -549,6 +554,10 @@ button {
   grid-template-columns: minmax(0, 1fr);
 }
 
+:root[data-reading-preference="zen"] {
+  --reader-layout-offset: 0px;
+}
+
 :root[data-reading-preference="zen"] .reader {
   padding-top: 3.5rem;
 }
@@ -846,6 +855,64 @@ button {
   font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
   font-size: 0.98rem;
   line-height: 1.7;
+}
+
+.markdown-body > :is(.mermaid-figure, .table-figure, .code-figure, .source-document) {
+  width: min(
+    var(--reader-wide-max),
+    calc(100% + max(0px, (100vw - var(--reader-layout-offset) - var(--reader-max)) / 2))
+  );
+  max-width: none;
+}
+
+.markdown-body > .source-document {
+  margin-inline: 0;
+}
+
+.markdown-body.tsx-document {
+  --reader-column-offset: max(0px, calc((100% - var(--reader-max)) / 2));
+  width: min(var(--reader-wide-max), calc(100% - var(--reader-column-offset)));
+  max-width: none;
+  margin-left: var(--reader-column-offset);
+  margin-right: 0;
+}
+
+@media (min-width: 681px) {
+  :root:not([data-reading-preference="zen"]) .reading-bar {
+    justify-content: start;
+    padding-left: var(--reader-content-inset);
+  }
+
+  :root:not([data-reading-preference="zen"]) .markdown-body {
+    width: min(
+      calc(100% - var(--reader-leading-gutter) - var(--reader-trailing-gutter)),
+      var(--reader-max)
+    );
+    margin-left: var(--reader-leading-gutter);
+    margin-right: 0;
+  }
+
+  :root:not([data-reading-preference="zen"])
+    .markdown-body
+    > :is(.mermaid-figure, .table-figure, .code-figure, .source-document) {
+    width: min(
+      var(--reader-wide-max),
+      calc(
+        100vw
+        - var(--reader-layout-offset)
+        - var(--reader-content-inset)
+        - var(--reader-trailing-gutter)
+      )
+    );
+  }
+
+  :root:not([data-reading-preference="zen"]) .markdown-body.tsx-document {
+    --reader-column-offset: var(--reader-leading-gutter);
+    width: min(
+      calc(var(--reader-wide-max) + 4rem),
+      calc(100% - var(--reader-column-offset))
+    );
+  }
 }
 
 .markdown-body h1,

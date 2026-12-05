@@ -1,0 +1,29 @@
+{
+  "name": "danmd",
+  "version": "0.1.0",
+  "description": "A local Mermaid-focused Markdown reader.",
+  "type": "module",
+  "bin": {
+    "danmd": "./bin/danmd.mjs"
+  },
+  "scripts": {
+    "start": "node ./bin/danmd.mjs",
+    "open": "node ./bin/danmd.mjs",
+    "demo": "node ./bin/danmd.mjs examples/demo-workspace",
+    "demo:no-open": "node ./bin/danmd.mjs examples/demo-workspace --no-open",
+    "dev": "node ./bin/danmd.mjs examples/demo-workspace --no-open",
+    "verify": "node scripts/verify.js"
+  },
+  "dependencies": {
+    "@babel/standalone": "^7.29.7",
+    "@highlightjs/cdn-assets": "^11.11.1",
+    "highlight.js": "^11.11.1",
+    "markdown-it": "^14.1.0",
+    "mermaid": "^11.12.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

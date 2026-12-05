@@ -1,0 +1,56 @@
+runtime: claude-code
+version: 0.1.0
+status: draft
+
+summary: Claude Code 作为 coordination、specification 与 solution-design runtime 的 adapter metadata。
+
+invoke_modes:
+  - conversation
+  - skill
+  - cli-handoff
+
+preferred_for:
+  - intake
+  - spec
+  - solution-design
+  - test-plan
+  - delivery-summary
+  - learning
+
+role_mappings:
+  spec-writer:
+    preferred: true
+    output_artifacts:
+      - task-brief
+      - spec
+  solution-designer:
+    preferred: true
+    output_artifacts:
+      - design
+  test-planner:
+    preferred: true
+    output_artifacts:
+      - test-plan
+  verifier:
+    preferred: false
+    output_artifacts:
+      - verification-report
+      - delivery-summary
+      - raw-learning
+
+permissions:
+  filesystem: workspace-write
+  network: project-policy
+  shell: project-policy
+
+handoff:
+  consumes:
+    - accepted artifacts
+    - repository context
+  produces:
+    - normalized markdown artifacts
+    - conversation signals
+
+limitations:
+  - 除非显式接受，否则不应作为高风险代码的唯一 reviewer。
+  - 必须保持 personal-lightweight 默认路径稀疏，避免暴露 adapter internals。

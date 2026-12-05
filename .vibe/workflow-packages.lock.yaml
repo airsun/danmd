@@ -1,0 +1,17 @@
+schema_version: 0.1
+packages:
+  rd-standard-workflow:
+    version: 0.1.0
+    source: /Users/gunegg/Works/vibe-me/dan-next-workflow/packages/rd-standard-workflow
+    installed_path: .vibe/workflows/rd-standard-workflow
+    package_hash: sha256:7590a9c9c389af5e53045130ae33010a76abf2289c6ed29c5c86ddd64db34d61
+    runtimes:
+      - claude-code
+      - codex
+    runtime_entries:
+      claude-code: CLAUDE.md
+      codex: AGENTS.md
+    project_overlay:
+      path: .vibe/project-overlay.md
+      hash: sha256:500a5e6f4681aae792dd0e1e59bc33159ba199fae4cab9b11060ea51d0cc3342
+    status: installed

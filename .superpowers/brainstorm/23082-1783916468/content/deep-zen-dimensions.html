@@ -1,0 +1,367 @@
+<style>
+  #deep-zen-dimensions {
+    display: grid;
+    gap: 1rem;
+  }
+
+  #deep-zen-dimensions .dimension-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr));
+    gap: 0.9rem;
+  }
+
+  #deep-zen-dimensions .preview-label {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.45rem;
+  }
+
+  #deep-zen-dimensions .preview-label strong {
+    font-weight: 500;
+  }
+
+  #deep-zen-dimensions .preview-label span {
+    color: var(--muted-foreground);
+  }
+
+  #deep-zen-dimensions .reader {
+    position: relative;
+    min-height: 22rem;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--background);
+  }
+
+  #deep-zen-dimensions .progress-track {
+    position: absolute;
+    z-index: 7;
+    inset: 0 0 auto;
+    height: 2px;
+    background: color-mix(in srgb, var(--border) 62%, transparent);
+  }
+
+  #deep-zen-dimensions .progress-value {
+    display: block;
+    width: 43%;
+    height: 100%;
+    background: var(--viz-series-1);
+  }
+
+  #deep-zen-dimensions .top-hit-zone {
+    position: absolute;
+    z-index: 5;
+    inset: 0 0 auto;
+    height: 1rem;
+    border-bottom: 1px dashed color-mix(in srgb, var(--viz-series-1) 52%, transparent);
+  }
+
+  #deep-zen-dimensions .edge-hit-zone {
+    position: absolute;
+    z-index: 5;
+    inset: 0 auto 0 0;
+    width: 1rem;
+    border-right: 1px dashed color-mix(in srgb, var(--viz-series-1) 52%, transparent);
+  }
+
+  #deep-zen-dimensions .edge-signal {
+    position: absolute;
+    z-index: 8;
+    top: calc(50% - 1.25rem);
+    left: 0;
+    width: 2px;
+    height: 2.5rem;
+    background: var(--viz-series-1);
+  }
+
+  #deep-zen-dimensions .doc {
+    width: min(67%, 32rem);
+    margin: 3.6rem auto 2rem;
+  }
+
+  #deep-zen-dimensions .doc-path {
+    margin-bottom: 0.45rem;
+    color: var(--muted-foreground);
+  }
+
+  #deep-zen-dimensions .doc-title,
+  #deep-zen-dimensions .doc-section {
+    font-weight: 500;
+  }
+
+  #deep-zen-dimensions .doc-title {
+    margin-bottom: 1rem;
+  }
+
+  #deep-zen-dimensions .doc-section {
+    margin: 1.35rem 0 0.65rem;
+  }
+
+  #deep-zen-dimensions .line {
+    height: 0.42rem;
+    margin-bottom: 0.52rem;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--foreground) 17%, transparent);
+  }
+
+  #deep-zen-dimensions .line.medium { width: 80%; }
+  #deep-zen-dimensions .line.short { width: 54%; }
+
+  #deep-zen-dimensions .top-overlay {
+    position: absolute;
+    z-index: 6;
+    inset: 0 0 auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.6rem;
+    height: 3rem;
+    padding: 0 0.8rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--card);
+    color: var(--card-foreground);
+    box-shadow: 0 0.4rem 1rem color-mix(in srgb, var(--foreground) 8%, transparent);
+  }
+
+  #deep-zen-dimensions .top-title {
+    min-width: 0;
+  }
+
+  #deep-zen-dimensions .top-title strong,
+  #deep-zen-dimensions .top-title span {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  #deep-zen-dimensions .top-title strong {
+    font-weight: 500;
+  }
+
+  #deep-zen-dimensions .top-title span {
+    color: var(--muted-foreground);
+  }
+
+  #deep-zen-dimensions .tools {
+    display: flex;
+    gap: 0.35rem;
+  }
+
+  #deep-zen-dimensions .tool {
+    display: grid;
+    width: 1.75rem;
+    height: 1.75rem;
+    place-items: center;
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    color: var(--muted-foreground);
+  }
+
+  #deep-zen-dimensions .rail {
+    position: absolute;
+    z-index: 6;
+    inset: 0 auto 0 0;
+    width: min(18.5rem, 78%);
+    border-right: 1px solid var(--border);
+    background: var(--card);
+    color: var(--card-foreground);
+    box-shadow: 0.6rem 0 1rem color-mix(in srgb, var(--foreground) 10%, transparent);
+  }
+
+  #deep-zen-dimensions .rail-head,
+  #deep-zen-dimensions .rail-row,
+  #deep-zen-dimensions .rail-section {
+    display: flex;
+    align-items: center;
+  }
+
+  #deep-zen-dimensions .rail-head {
+    justify-content: space-between;
+    min-height: 3rem;
+    padding: 0 0.8rem;
+    border-bottom: 1px solid var(--border);
+    font-weight: 500;
+  }
+
+  #deep-zen-dimensions .rail-section {
+    justify-content: space-between;
+    padding: 0.85rem 0.8rem 0.35rem;
+    color: var(--muted-foreground);
+  }
+
+  #deep-zen-dimensions .rail-row {
+    gap: 0.5rem;
+    min-height: 2.25rem;
+    padding: 0.35rem 0.8rem;
+  }
+
+  #deep-zen-dimensions .rail-row.current {
+    background: var(--accent);
+    color: var(--accent-foreground);
+  }
+
+  #deep-zen-dimensions .file {
+    width: 0.55rem;
+    height: 0.75rem;
+    border: 1px solid currentColor;
+    border-radius: 1px;
+  }
+
+  #deep-zen-dimensions .measure {
+    position: absolute;
+    z-index: 9;
+    padding: 0.18rem 0.32rem;
+    border-radius: 3px;
+    background: var(--primary);
+    color: var(--primary-foreground);
+    white-space: nowrap;
+  }
+
+  #deep-zen-dimensions .measure.top-zone { top: 1.15rem; right: 0.5rem; }
+  #deep-zen-dimensions .measure.edge-zone { top: 1.8rem; left: 1.2rem; }
+  #deep-zen-dimensions .measure.edge-mark { top: calc(50% + 1.45rem); left: 0.5rem; }
+  #deep-zen-dimensions .measure.bar-height { top: 3.35rem; right: 0.5rem; }
+  #deep-zen-dimensions .measure.rail-width { right: 0.5rem; bottom: 0.5rem; }
+
+  #deep-zen-dimensions .timing {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.75rem;
+  }
+
+  #deep-zen-dimensions .timing-item {
+    padding-top: 0.65rem;
+    border-top: 2px solid var(--border);
+  }
+
+  #deep-zen-dimensions .timing-item strong {
+    display: block;
+    margin-bottom: 0.15rem;
+    font-weight: 500;
+  }
+
+  #deep-zen-dimensions .timing-item span {
+    color: var(--muted-foreground);
+  }
+
+  #deep-zen-dimensions .confirm {
+    width: 100%;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.75rem;
+    align-items: start;
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--foreground);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  #deep-zen-dimensions .confirm.is-selected {
+    border-color: var(--primary);
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+
+  #deep-zen-dimensions .confirm-mark {
+    display: grid;
+    width: 1.75rem;
+    height: 1.75rem;
+    place-items: center;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+    font-weight: 500;
+  }
+
+  #deep-zen-dimensions .confirm-copy strong {
+    display: block;
+    margin-bottom: 0.2rem;
+    font-weight: 500;
+  }
+
+  @media (max-width: 520px) {
+    #deep-zen-dimensions .reader { min-height: 18rem; }
+    #deep-zen-dimensions .doc { width: 72%; }
+    #deep-zen-dimensions .timing { grid-template-columns: 1fr; }
+  }
+</style>
+
+<div id="deep-zen-dimensions">
+  <div class="dimension-grid">
+    <section>
+      <div class="preview-label">
+        <strong>Idle geometry</strong>
+        <span class="text-small">常驻信号的上限</span>
+      </div>
+      <div class="reader">
+        <div class="progress-track"><span class="progress-value"></span></div>
+        <div class="top-hit-zone" aria-hidden="true"></div>
+        <div class="edge-hit-zone" aria-hidden="true"></div>
+        <div class="edge-signal" aria-hidden="true"></div>
+        <article class="doc">
+          <div class="doc-path text-small">README.md</div>
+          <div class="doc-title">Checkout Intelligence Brief</div>
+          <div class="line"></div><div class="line"></div><div class="line medium"></div>
+          <div class="doc-section">Reading Path</div>
+          <div class="line"></div><div class="line short"></div>
+        </article>
+        <span class="measure top-zone text-small">top intent 16px</span>
+        <span class="measure edge-zone text-small">left intent 16px</span>
+        <span class="measure edge-mark text-small">signal 2 × 40px</span>
+      </div>
+    </section>
+
+    <section>
+      <div class="preview-label">
+        <strong>Overlay geometry</strong>
+        <span class="text-small">只覆盖，不重排</span>
+      </div>
+      <div class="reader">
+        <div class="progress-track"><span class="progress-value"></span></div>
+        <article class="doc">
+          <div class="doc-path text-small">README.md</div>
+          <div class="doc-title">Checkout Intelligence Brief</div>
+          <div class="line"></div><div class="line"></div><div class="line medium"></div>
+          <div class="doc-section">Reading Path</div>
+          <div class="line"></div><div class="line short"></div>
+        </article>
+        <div class="top-overlay">
+          <div class="top-title text-small">
+            <strong>Checkout Intelligence Brief</strong>
+            <span>README.md</span>
+          </div>
+          <div class="tools"><span class="tool">Z</span><span class="tool">Aa</span><span class="tool">◫</span></div>
+        </div>
+        <aside class="rail">
+          <div class="rail-head"><span>danmd</span><span class="text-small">pin</span></div>
+          <div class="rail-section text-small"><span>Reading</span><span>3</span></div>
+          <div class="rail-row current"><span class="file"></span><span>README.md</span></div>
+          <div class="rail-row"><span class="file"></span><span>architecture.md</span></div>
+          <div class="rail-row"><span class="file"></span><span>operations.md</span></div>
+          <div class="rail-section text-small"><span>Related</span><span>2</span></div>
+        </aside>
+        <span class="measure bar-height text-small">bar 48px</span>
+        <span class="measure rail-width text-small">rail ≤ 296px</span>
+      </div>
+    </section>
+  </div>
+
+  <div class="timing" aria-label="Motion timing">
+    <div class="timing-item"><strong>160ms</strong><span class="text-small">显现，短距离位移加淡入</span></div>
+    <div class="timing-item"><strong>400ms</strong><span class="text-small">离开后的收起宽限</span></div>
+    <div class="timing-item"><strong>0ms</strong><span class="text-small">reduced motion，仅切状态</span></div>
+  </div>
+
+  <button class="confirm" type="button" data-choice="dimension-baseline" onclick="toggleSelect(this)">
+    <span class="confirm-mark">✓</span>
+    <span class="confirm-copy">
+      <strong>采用这组视觉上限</strong>
+      <span>正文仍按原有可读宽度居中；任何 chrome 显现都不改变正文的横向位置、宽度或滚动位置。</span>
+    </span>
+  </button>
+</div>

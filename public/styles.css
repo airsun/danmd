@@ -745,8 +745,8 @@ button {
   position: relative;
   display: grid;
   place-items: center;
-  border: 1px solid var(--bar-line);
-  border-radius: 999px;
+  border: 0;
+  border-radius: 2px;
   background: transparent;
   padding: 0;
   color: var(--muted);
@@ -761,10 +761,14 @@ button {
 .reader-pref-button:hover,
 .reader-pref-button:focus-visible,
 .reader-pref-button[aria-expanded="true"] {
-  border-color: var(--figure-button-line);
   background: var(--accent-weak);
   color: var(--ink);
   outline: 0;
+}
+
+.reader-pref-button:focus-visible,
+.icon-button:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--figure-button-line);
 }
 
 .reader-pref-icon {
@@ -795,7 +799,6 @@ button {
 
 .icon-button:hover,
 .icon-button:focus-visible {
-  border-color: var(--figure-button-line);
   background: var(--accent-weak);
   color: var(--ink);
   outline: 0;
@@ -1320,15 +1323,36 @@ button {
   position: absolute;
   right: 0.75rem;
   bottom: 0.75rem;
-  border: 1px solid var(--figure-button-line);
-  border-radius: 999px;
+  width: 1.75rem;
+  height: 1.75rem;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 2px;
   background: var(--figure-button-bg);
-  padding: 0.34rem 0.72rem;
+  padding: 0;
   color: var(--accent);
   cursor: pointer;
   opacity: 0;
   transform: translateY(0.25rem);
   transition: opacity 140ms ease, transform 140ms ease;
+}
+
+.figure-focus:hover,
+.figure-focus:focus-visible {
+  background: var(--accent-weak);
+  color: var(--ink);
+  outline: 0;
+}
+
+.figure-focus:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--figure-button-line);
+}
+
+.focus-entry-icon {
+  width: 1rem;
+  height: 1rem;
+  display: block;
 }
 
 .mermaid-figure:hover .figure-focus,
@@ -1457,13 +1481,13 @@ button {
 
 .focus-close,
 .focus-tools button {
-  border: 1px solid var(--focus-control-line);
-  border-radius: 999px;
-  background: var(--focus-control-bg);
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background: transparent;
   padding: 0.38rem 0.7rem;
   color: inherit;
   cursor: pointer;
-  box-shadow: 0 1px 0 var(--focus-control-highlight);
+  box-shadow: none;
 }
 
 .focus-tools {
@@ -1478,8 +1502,40 @@ button {
   height: 0.9rem;
 }
 
+.focus-close.focus-icon-button,
+.focus-tools .focus-icon-button {
+  box-sizing: border-box;
+  width: 2rem;
+  height: 2rem;
+  min-width: 2rem;
+  min-height: 2rem;
+  display: grid;
+  place-items: center;
+  border: 0;
+  padding: 0;
+}
+
+.focus-close-icon {
+  display: block;
+  width: 1rem;
+  height: 1rem;
+}
+
+.focus-text-button:hover,
+.focus-text-button:focus-visible,
+.focus-icon-button:hover,
+.focus-icon-button:focus-visible {
+  background: var(--focus-control-bg);
+  outline: 0;
+}
+
+.focus-text-button:focus-visible,
+.focus-icon-button:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--focus-control-line);
+}
+
 .focus-tools button.is-active {
-  border-color: var(--figure-button-line);
+  border-color: transparent;
   background: var(--accent-weak);
   color: var(--ink);
 }

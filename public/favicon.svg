@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" shape-rendering="crispEdges">
+  <style>
+    .fur { fill: #b9753e; }
+    .fur-dark { fill: #6f3f26; }
+    .muzzle { fill: #f2c997; }
+    .nose { fill: #211a17; }
+    .edge { fill: #27cdb6; }
+    .frame { fill: #10231f; }
+    .lens { fill: #0e5c55; }
+    .hud { fill: #69ffe3; }
+    .hot { fill: #ff674f; }
+    @media (prefers-color-scheme: dark) {
+      .fur { fill: #c37d43; }
+      .fur-dark { fill: #7b482c; }
+      .muzzle { fill: #dba876; }
+      .nose { fill: #080807; }
+      .edge { fill: #7dffe8; }
+      .frame { fill: #07100f; }
+      .lens { fill: #12433e; }
+      .hud { fill: #8ffff0; }
+      .hot { fill: #ff8a64; }
+    }
+  </style>
+
+  <rect class="fur-dark" x="5" y="5" width="5" height="6"/>
+  <rect class="fur-dark" x="22" y="5" width="5" height="6"/>
+  <rect class="fur" x="4" y="8" width="7" height="8"/>
+  <rect class="fur" x="21" y="8" width="7" height="8"/>
+  <rect class="fur" x="8" y="6" width="16" height="18"/>
+  <rect class="fur-dark" x="8" y="6" width="3" height="3"/>
+  <rect class="fur-dark" x="21" y="6" width="3" height="3"/>
+  <rect class="fur" x="7" y="21" width="18" height="4"/>
+  <rect class="muzzle" x="11" y="21" width="10" height="5"/>
+  <rect class="nose" x="14" y="22" width="4" height="2"/>
+  <rect class="fur-dark" x="13" y="26" width="6" height="1"/>
+
+  <rect class="edge" x="3" y="10" width="12" height="2"/>
+  <rect class="edge" x="2" y="12" width="14" height="10"/>
+  <rect class="edge" x="17" y="10" width="12" height="2"/>
+  <rect class="edge" x="16" y="12" width="14" height="10"/>
+  <rect class="edge" x="1" y="13" width="3" height="2"/>
+  <rect class="edge" x="28" y="13" width="3" height="2"/>
+  <rect class="edge" x="14" y="14" width="4" height="3"/>
+
+  <rect class="frame" x="4" y="11" width="11" height="3"/>
+  <rect class="frame" x="3" y="14" width="3" height="7"/>
+  <rect class="frame" x="13" y="14" width="3" height="7"/>
+  <rect class="frame" x="5" y="21" width="9" height="3"/>
+  <rect class="lens" x="6" y="14" width="7" height="7"/>
+  <rect class="hud" x="7" y="15" width="5" height="1"/>
+  <rect class="hud" x="7" y="17" width="3" height="1"/>
+  <rect class="hud" x="10" y="18" width="1" height="2"/>
+  <rect class="hot" x="11" y="19" width="1" height="1"/>
+
+  <rect class="frame" x="17" y="11" width="11" height="3"/>
+  <rect class="frame" x="16" y="14" width="3" height="7"/>
+  <rect class="frame" x="26" y="14" width="3" height="7"/>
+  <rect class="frame" x="18" y="21" width="9" height="3"/>
+  <rect class="lens" x="19" y="14" width="7" height="7"/>
+  <rect class="hud" x="20" y="15" width="5" height="1"/>
+  <rect class="hud" x="20" y="17" width="2" height="1"/>
+  <rect class="hud" x="22" y="18" width="1" height="2"/>
+  <rect class="hot" x="24" y="18" width="1" height="1"/>
+  <rect class="hot" x="25" y="19" width="1" height="1"/>
+</svg>

@@ -1,0 +1,155 @@
+name: rd-standard-workflow
+version: 0.1.0
+status: draft
+schema_version: 0.1
+summary: 面向 AI 辅助软件研发的 runtime-agnostic 标准 R&D workflow。
+
+scope:
+  includes:
+    - 从 task intake 到 delivery learning 的典型软件 R&D 工作
+    - stages 与 runtimes 之间的 artifact-based handoff
+    - 默认轻量的个人使用路径
+    - Claude Code 与 Codex adapter metadata
+    - conversation-first OpenSpec exploration bridge
+    - optional design assistant skill bridge
+  excludes:
+    - long-running swarm orchestration
+    - Design Center、Security Center、QA Center 等 capability centers
+    - mandatory visual design assistant phase
+    - automated canon knowledge promotion
+    - production execution harness
+
+maturity_target:
+  phase_0:
+    organization_topology: L1
+    workflow_package: L2
+    execution_harness: L1
+    runtime_adapters: L2
+    knowledge_flywheel: L2
+
+default_mode: personal-lightweight
+
+modes:
+  personal-lightweight:
+    description: 单一主执行路径，使用稀疏 conversation signals，不强制多 runtime 仪式。
+    escalation_required_for:
+      - dual-runtime-review
+      - parallel-worktrees
+      - long-running-unattended-execution
+      - center-first-missions
+
+roles:
+  - spec-writer
+  - solution-designer
+  - implementer
+  - reviewer
+  - test-planner
+  - test-runner
+  - verifier
+
+bridges:
+  openspec:
+    status: draft
+    exploration_root: openspec/explorations/
+    run_root: .vibe/runs/
+    l0_artifacts:
+      - brief.md
+      - scenarios.md
+      - change-candidates.md
+    l1_artifacts:
+      - concepts.md
+      - decision-log.md
+      - evidence.md
+    transition:
+      exploration_to_change: user-confirms-change-candidate
+      change_to_implementation: apply-ready
+  design_assistant:
+    status: draft
+    run_root: .vibe/runs/
+    levels:
+      l0: conversation-decision
+      l1: design-assistant-skill
+      l2: artifact-handoff
+      l3: open-design-daemon-adapter-reserved
+    handoff_artifacts:
+      - design-assist-brief.md
+      - design-assist-result.md
+    triggers:
+      - explicit-user-request
+      - ui-flow-uncertainty
+      - visual-or-brand-uncertainty
+      - prototype-or-deck-needed
+      - design-critique-needed
+    transition:
+      trigger_to_assist: user-confirms-or-explicit-request
+      assist_to_design: solution-designer-absorbs-result
+    source_of_truth: design.md
+
+phases:
+  - id: intake
+    role: spec-writer
+    output: task-brief
+  - id: spec
+    role: spec-writer
+    gate: spec-gate
+    output: spec
+  - id: solution-design
+    role: solution-designer
+    gate: design-gate
+    output: design
+  - id: implementation-plan
+    role: implementer
+    output: implementation-plan
+  - id: implement
+    role: implementer
+    output: implementation-report
+  - id: review
+    role: reviewer
+    gate: review-gate
+    output: review-report
+  - id: test-plan
+    role: test-planner
+    output: test-plan
+  - id: test-exec
+    role: test-runner
+    output: test-report
+  - id: verify
+    role: verifier
+    gate: verify-gate
+    output: verification-report
+  - id: delivery-summary
+    role: verifier
+    output: delivery-summary
+  - id: learning
+    role: verifier
+    output: raw-learning
+
+gates:
+  - spec-gate
+  - design-gate
+  - review-gate
+  - verify-gate
+  - two-fail-rescue
+
+runtime_adapters:
+  - claude-code
+  - codex
+
+conversation_signals:
+  required:
+    - task-accepted
+    - spec-explore-started
+    - change-candidates-ready
+    - design-assist-offered
+    - design-assist-result-ready
+    - artifact-ready
+    - action-tip
+    - gate-blocked
+    - verification-passed
+    - rescue-triggered
+    - knowledge-captured
+
+knowledge:
+  raw: knowledge/raw/
+  inspect: knowledge/inspect/
+  canon: manual-promotion-only

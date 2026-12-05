@@ -1,0 +1,289 @@
+<style>
+  #zen-depth-options {
+    display: grid;
+    gap: 1rem;
+  }
+
+  #zen-depth-options .zen-choice {
+    width: 100%;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--foreground);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  #zen-depth-options .zen-choice.is-selected {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 28%, transparent);
+  }
+
+  #zen-depth-options .zen-screen {
+    position: relative;
+    display: grid;
+    min-height: 19rem;
+    overflow: hidden;
+    background: var(--background);
+  }
+
+  #zen-depth-options .zen-stage {
+    position: relative;
+    display: grid;
+    place-items: start center;
+    padding: 2.5rem 1.5rem 2rem;
+  }
+
+  #zen-depth-options .zen-document {
+    width: min(62%, 34rem);
+  }
+
+  #zen-depth-options .doc-kicker,
+  #zen-depth-options .persistent-title {
+    color: var(--muted-foreground);
+  }
+
+  #zen-depth-options .doc-kicker {
+    margin-bottom: 0.5rem;
+  }
+
+  #zen-depth-options .doc-heading {
+    margin-bottom: 1rem;
+    font-weight: 500;
+  }
+
+  #zen-depth-options .text-line {
+    height: 0.45rem;
+    margin-bottom: 0.55rem;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--foreground) 18%, transparent);
+  }
+
+  #zen-depth-options .text-line.long { width: 100%; }
+  #zen-depth-options .text-line.medium { width: 82%; }
+  #zen-depth-options .text-line.short { width: 58%; }
+
+  #zen-depth-options .doc-section {
+    margin-top: 1.5rem;
+    margin-bottom: 0.75rem;
+    font-weight: 500;
+  }
+
+  #zen-depth-options .diagram {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    margin-top: 1.25rem;
+    padding: 1rem;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+  }
+
+  #zen-depth-options .diagram-node {
+    height: 1.7rem;
+    flex: 1;
+    border: 1px solid var(--border);
+    background: var(--muted);
+  }
+
+  #zen-depth-options .diagram-link {
+    width: 0.75rem;
+    height: 1px;
+    background: var(--muted-foreground);
+  }
+
+  #zen-depth-options .progress-hairline {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 42%;
+    height: 2px;
+    background: var(--viz-series-1);
+  }
+
+  #zen-depth-options .edge-signal {
+    position: absolute;
+    top: 44%;
+    left: 0;
+    width: 2px;
+    height: 2.8rem;
+    background: var(--viz-series-1);
+  }
+
+  #zen-depth-options .title-zen-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 34rem);
+    justify-content: center;
+    min-height: 2.8rem;
+    padding: 0.65rem 1.5rem 0.5rem;
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+  }
+
+  #zen-depth-options .persistent-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+
+  #zen-depth-options .persistent-title strong {
+    color: var(--foreground);
+    font-weight: 500;
+  }
+
+  #zen-depth-options .quiet-progress {
+    width: 3.5rem;
+    height: 2px;
+    background: color-mix(in srgb, var(--viz-series-1) 70%, transparent);
+  }
+
+  #zen-depth-options .pure-stage {
+    padding-top: 3.35rem;
+  }
+
+  #zen-depth-options .choice-copy {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0.75rem;
+    align-items: start;
+    padding: 0.9rem 1rem 1rem;
+    border-top: 1px solid var(--border);
+    background: var(--card);
+    color: var(--card-foreground);
+  }
+
+  #zen-depth-options .choice-letter {
+    display: grid;
+    width: 1.75rem;
+    height: 1.75rem;
+    place-items: center;
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    font-weight: 500;
+  }
+
+  #zen-depth-options .choice-text strong {
+    display: block;
+    margin-bottom: 0.15rem;
+    font-weight: 500;
+  }
+
+  #zen-depth-options .choice-text span,
+  #zen-depth-options .tradeoff {
+    color: var(--muted-foreground);
+  }
+
+  #zen-depth-options .tradeoff {
+    white-space: nowrap;
+  }
+
+  @media (max-width: 560px) {
+    #zen-depth-options .zen-screen { min-height: 15rem; }
+    #zen-depth-options .zen-stage { padding-inline: 0.8rem; }
+    #zen-depth-options .zen-document { width: min(82%, 30rem); }
+    #zen-depth-options .choice-copy { grid-template-columns: auto minmax(0, 1fr); }
+    #zen-depth-options .tradeoff { grid-column: 2; white-space: normal; }
+    #zen-depth-options .title-zen-bar { padding-inline: 1rem; }
+  }
+</style>
+
+<div id="zen-depth-options">
+  <button class="zen-choice" type="button" data-choice="deep-zen" onclick="toggleSelect(this)">
+    <div class="zen-screen">
+      <div class="progress-hairline" aria-hidden="true"></div>
+      <div class="edge-signal" aria-hidden="true"></div>
+      <div class="zen-stage">
+        <article class="zen-document" aria-label="Deep Zen preview">
+          <div class="doc-kicker text-small">README.md</div>
+          <div class="doc-heading">Checkout Intelligence Brief</div>
+          <div class="text-line long"></div>
+          <div class="text-line long"></div>
+          <div class="text-line medium"></div>
+          <div class="doc-section">Reading Path</div>
+          <div class="text-line long"></div>
+          <div class="text-line short"></div>
+          <div class="diagram">
+            <span class="diagram-node"></span><span class="diagram-link"></span>
+            <span class="diagram-node"></span><span class="diagram-link"></span>
+            <span class="diagram-node"></span>
+          </div>
+        </article>
+      </div>
+    </div>
+    <div class="choice-copy">
+      <span class="choice-letter">A</span>
+      <span class="choice-text">
+        <strong>Deep Zen</strong>
+        <span>闲置时只留下正文、顶部阅读进度与极细边缘信号；靠近边缘或键盘操作时，工作台以浮层显现。</span>
+      </span>
+      <span class="tradeoff text-small">推荐 · 沉浸与可发现性平衡</span>
+    </div>
+  </button>
+
+  <button class="zen-choice" type="button" data-choice="title-zen" onclick="toggleSelect(this)">
+    <div class="zen-screen">
+      <div class="title-zen-bar">
+        <div class="persistent-title text-small">
+          <strong>Checkout Intelligence Brief</strong>
+          <span class="quiet-progress" aria-label="Reading progress"></span>
+        </div>
+      </div>
+      <div class="zen-stage">
+        <article class="zen-document" aria-label="Title Zen preview">
+          <div class="doc-kicker text-small">README.md</div>
+          <div class="text-line long"></div>
+          <div class="text-line long"></div>
+          <div class="text-line medium"></div>
+          <div class="doc-section">Reading Path</div>
+          <div class="text-line long"></div>
+          <div class="text-line short"></div>
+          <div class="diagram">
+            <span class="diagram-node"></span><span class="diagram-link"></span>
+            <span class="diagram-node"></span><span class="diagram-link"></span>
+            <span class="diagram-node"></span>
+          </div>
+        </article>
+      </div>
+    </div>
+    <div class="choice-copy">
+      <span class="choice-letter">B</span>
+      <span class="choice-text">
+        <strong>Title Zen</strong>
+        <span>移除 rail 与按钮，但保留一条内容对齐的文档标题栏；标题栏承载进度，也成为唤出工作台的入口。</span>
+      </span>
+      <span class="tradeoff text-small">更易理解 · 仍有轻微应用感</span>
+    </div>
+  </button>
+
+  <button class="zen-choice" type="button" data-choice="pure-zen" onclick="toggleSelect(this)">
+    <div class="zen-screen">
+      <div class="zen-stage pure-stage">
+        <article class="zen-document" aria-label="Pure Zen preview">
+          <div class="doc-kicker text-small">README.md</div>
+          <div class="doc-heading">Checkout Intelligence Brief</div>
+          <div class="text-line long"></div>
+          <div class="text-line long"></div>
+          <div class="text-line medium"></div>
+          <div class="doc-section">Reading Path</div>
+          <div class="text-line long"></div>
+          <div class="text-line short"></div>
+          <div class="diagram">
+            <span class="diagram-node"></span><span class="diagram-link"></span>
+            <span class="diagram-node"></span><span class="diagram-link"></span>
+            <span class="diagram-node"></span>
+          </div>
+        </article>
+      </div>
+    </div>
+    <div class="choice-copy">
+      <span class="choice-letter">C</span>
+      <span class="choice-text">
+        <strong>Pure Zen</strong>
+        <span>闲置画面只有文档；所有工作台能力都通过快捷键或触碰屏幕边缘显现，不保留任何常驻信号。</span>
+      </span>
+      <span class="tradeoff text-small">最沉浸 · 可发现性最低</span>
+    </div>
+  </button>
+</div>

@@ -1,0 +1,87 @@
+direction: down
+
+scheduler: "Spring @Scheduled\ncron 定时触发" {
+  style.fill: "#eef6ff"
+  style.stroke: "#47739d"
+}
+
+manual: "HTTP GET\n/sync" {
+  style.fill: "#fff6df"
+  style.stroke: "#9c7a2f"
+}
+
+sync: "SyncMaster\n同步编排器" {
+  style.fill: "#edf8f0"
+  style.stroke: "#447a58"
+  style.stroke-width: 2
+}
+
+ding: "DingBotService\n钉钉 Webhook 通知" {
+  style.fill: "#fff0f0"
+  style.stroke: "#a45b5b"
+}
+
+uup: "UUP 数据接入" {
+  style.stroke: "#6585a6"
+  style.fill: "#f8fbff"
+
+  service: "UUPService\n拉取 + 过滤" {
+    style.fill: "#eef6ff"
+    style.stroke: "#47739d"
+  }
+
+  client: "UUPClient\nFeign Client" {
+    style.fill: "#eef6ff"
+    style.stroke: "#47739d"
+  }
+
+  org: "UUP /org/all\n部门全量" {
+    style.fill: "#ffffff"
+    style.stroke: "#8da6bf"
+  }
+
+  users: "UUP /listSysUser\n员工全量" {
+    style.fill: "#ffffff"
+    style.stroke: "#8da6bf"
+  }
+
+  service -> client
+  client -> org
+  client -> users
+}
+
+ldap: "LDAP 目录写入" {
+  style.stroke: "#6b8769"
+  style.fill: "#f7fbf6"
+
+  service: "LDAPService\nLDAP CRUD" {
+    style.fill: "#edf8f0"
+    style.stroke: "#447a58"
+  }
+
+  template: "LdapTemplate\nSpring LDAP" {
+    style.fill: "#edf8f0"
+    style.stroke: "#447a58"
+  }
+
+  search: "LDAP Search\n读取/快照" {
+    style.fill: "#ffffff"
+    style.stroke: "#8ea88b"
+  }
+
+  create: "LDAP Create\n重建目录" {
+    style.fill: "#ffffff"
+    style.stroke: "#8ea88b"
+  }
+
+  service -> template
+  template -> search
+  template -> create
+}
+
+scheduler -> sync
+manual -> sync: "manualSync()"
+sync -> ding: "成功/失败通知"
+sync -> uup.service: "拉取组织与员工"
+sync -> ldap.service: "全量重建"
+

@@ -1,0 +1,117 @@
+- generic [ref=e125]:
+  - generic [ref=e126]:
+    - complementary "Reading workspace" [ref=e127]:
+      - generic [ref=e128]:
+        - generic [ref=e129]:
+          - generic [ref=e130]: Reading
+          - generic [ref=e131]: "1"
+        - generic [ref=e133]:
+          - button "README.md README.md" [ref=e134] [cursor=pointer]:
+            - generic [ref=e135]: README.md
+            - generic [ref=e136]: README.md
+          - button "Close README.md" [ref=e137] [cursor=pointer]:
+            - img [ref=e138]
+      - generic [ref=e140]:
+        - generic [ref=e141]:
+          - generic [ref=e142]: Related
+          - generic [ref=e143]: "5"
+        - generic [ref=e144]:
+          - button "architecture.md architecture.md" [ref=e145] [cursor=pointer]:
+            - generic [ref=e146]: architecture.md
+            - generic [ref=e147]: architecture.md
+          - button "code-runbook.md code-runbook.md" [ref=e148] [cursor=pointer]:
+            - generic [ref=e149]: code-runbook.md
+            - generic [ref=e150]: code-runbook.md
+          - button "decision-matrix.md decision-matrix.md" [ref=e151] [cursor=pointer]:
+            - generic [ref=e152]: decision-matrix.md
+            - generic [ref=e153]: decision-matrix.md
+          - button "failure-case.md failure-case.md" [ref=e154] [cursor=pointer]:
+            - generic [ref=e155]: failure-case.md
+            - generic [ref=e156]: failure-case.md
+          - button "operations.md operations.md" [ref=e157] [cursor=pointer]:
+            - generic [ref=e158]: operations.md
+            - generic [ref=e159]: operations.md
+    - main [ref=e160]:
+      - generic [ref=e161]:
+        - generic "README.md" [ref=e162]:
+          - generic [ref=e163]: Checkout Intelligence Brief
+          - generic [ref=e164]: README.md
+        - generic "Reader preferences" [ref=e165]:
+          - 'button "Rendering mode: Standard" [ref=e167] [cursor=pointer]':
+            - img [ref=e168]
+            - generic [ref=e171]: Standard
+          - 'button "Theme preference: System" [ref=e174] [cursor=pointer]':
+            - img [ref=e175]
+            - generic [ref=e178]: System
+        - button "Open 1 documents" [ref=e179] [cursor=pointer]:
+          - img [ref=e180]
+          - generic [ref=e183]: Open 1
+          - generic [ref=e184]: "1"
+      - article [ref=e186]:
+        - heading "Checkout Intelligence Brief" [level=1] [ref=e187]
+        - paragraph [ref=e188]:
+          - text: This demo workspace is a small, product-like documentation set for trying
+          - code [ref=e189]: danmd
+          - text: as a reader rather than as a test harness.
+        - paragraph [ref=e190]: "The docs describe a fictional checkout monitoring service. The goal is to make the reading flow feel close to a real engineering review: skim the overview, open an architecture doc, focus a large Mermaid diagram, inspect source when needed, then return to the text."
+        - heading "Reading Path" [level=2] [ref=e191]
+        - paragraph [ref=e192]: "Start here, then switch documents from the document title in the top bar:"
+        - list [ref=e193]:
+          - listitem [ref=e194]:
+            - code [ref=e195]: architecture.md
+            - text: for the main system diagram.
+          - listitem [ref=e196]:
+            - code [ref=e197]: decision-matrix.md
+            - text: for table-heavy route reading.
+          - listitem [ref=e198]:
+            - code [ref=e199]: operations.md
+            - text: for an incident-response flow.
+          - listitem [ref=e200]:
+            - code [ref=e201]: failure-case.md
+            - text: for Mermaid error fallback.
+        - heading "Service Context" [level=2] [ref=e202]
+        - paragraph [ref=e203]: The service watches checkout activity, detects degraded payment routes, and sends operators a concise signal before a queue backs up.
+        - figure [ref=e204]:
+          - document [ref=e206]:
+            - generic [ref=e209]:
+              - paragraph [ref=e216]: Checkout events
+              - paragraph [ref=e223]: Event stream
+              - paragraph [ref=e230]: Signal detector
+              - paragraph [ref=e237]: Operator digest
+              - paragraph [ref=e244]: Route or rollback decision
+          - button "Focus" [ref=e245] [cursor=pointer]
+        - paragraph [ref=e246]: When the diagram is part of the reading flow it should stay quiet. When you need to inspect it, enter Focus and let the diagram take the room.
+  - complementary "Document switcher" [ref=e247]:
+    - generic [ref=e248]:
+      - generic [ref=e249]:
+        - generic [ref=e250]: demo-workspace
+        - generic [ref=e251]: Open 1
+      - button "Close" [ref=e253] [cursor=pointer]
+    - generic [ref=e254]:
+      - generic [ref=e255]: Open 1
+      - button "README.md README.md Current" [ref=e256] [cursor=pointer]:
+        - generic [ref=e257]:
+          - generic [ref=e258]: README.md
+          - generic [ref=e259]: README.md
+        - generic [ref=e260]: Current
+      - generic [ref=e261]: Documents
+      - button "architecture.md architecture.md" [ref=e262] [cursor=pointer]:
+        - generic [ref=e263]:
+          - generic [ref=e264]: architecture.md
+          - generic [ref=e265]: architecture.md
+      - button "code-runbook.md code-runbook.md" [ref=e266] [cursor=pointer]:
+        - generic [ref=e267]:
+          - generic [ref=e268]: code-runbook.md
+          - generic [ref=e269]: code-runbook.md
+      - button "decision-matrix.md decision-matrix.md" [ref=e270] [cursor=pointer]:
+        - generic [ref=e271]:
+          - generic [ref=e272]: decision-matrix.md
+          - generic [ref=e273]: decision-matrix.md
+      - button "failure-case.md failure-case.md" [ref=e274] [cursor=pointer]:
+        - generic [ref=e275]:
+          - generic [ref=e276]: failure-case.md
+          - generic [ref=e277]: failure-case.md
+      - button "operations.md operations.md" [ref=e278] [cursor=pointer]:
+        - generic [ref=e279]:
+          - generic [ref=e280]: operations.md
+          - generic [ref=e281]: operations.md

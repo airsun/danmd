@@ -1,0 +1,58 @@
+runtime: codex
+version: 0.1.0
+status: draft
+
+summary: Codex 作为 implementation、review、test execution 与 verification runtime 的 adapter metadata。
+
+invoke_modes:
+  - cli
+  - local-thread
+  - parallel-worktree
+
+preferred_for:
+  - implementation-plan
+  - implement
+  - review
+  - test-exec
+  - verify
+
+role_mappings:
+  implementer:
+    preferred: true
+    output_artifacts:
+      - implementation-plan
+      - implementation-report
+  reviewer:
+    preferred: true
+    output_artifacts:
+      - review-report
+  test-runner:
+    preferred: true
+    output_artifacts:
+      - test-report
+  verifier:
+    preferred: true
+    output_artifacts:
+      - verification-report
+      - delivery-summary
+      - raw-learning
+
+permissions:
+  filesystem: workspace-write
+  network: restricted-by-default
+  shell: allowed-by-project-policy
+
+handoff:
+  consumes:
+    - accepted artifacts
+    - repository state
+    - assigned worktree path when parallelized
+  produces:
+    - code changes
+    - normalized markdown artifacts
+    - command/test summaries
+
+limitations:
+  - 必须保留 unrelated user changes。
+  - 必须在 two-fail rescue 时停止，而不是反复尝试同一 repair。
+  - 必须发出 artifacts，不得只依赖 terminal output。

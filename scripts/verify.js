@@ -857,6 +857,7 @@ async function verifyBrowser() {
       const railDoc = document.querySelector(".rail-doc");
       const docIdentity = document.querySelector(".reading-doc-identity");
       const preferences = document.querySelector(".reader-preferences");
+      const zenButton = document.querySelector(".zen-mode-button");
       const renderingButton = document.querySelector(".rendering-menu-button");
       const themeButton = document.querySelector(".reader-preferences .theme-menu-button");
       const body = document.querySelector(".markdown-body");
@@ -882,6 +883,10 @@ async function verifyBrowser() {
         themeButtonWidth: Math.round(themeButton.getBoundingClientRect().width),
         renderingIconCount: renderingButton.querySelectorAll("svg").length,
         themeIconCount: themeButton.querySelectorAll("svg").length,
+        preferenceBorders: [zenButton, renderingButton, themeButton]
+          .map((button) => getComputedStyle(button).borderTopWidth),
+        preferenceRadii: [zenButton, renderingButton, themeButton]
+          .map((button) => Number.parseFloat(getComputedStyle(button).borderTopLeftRadius)),
         openDocumentsControlCount: document.querySelectorAll(".open-docs-button").length,
         docIdentityText: docIdentity.textContent,
         docIdentityCursor: getComputedStyle(docIdentity).cursor,
@@ -915,6 +920,8 @@ async function verifyBrowser() {
     assert(initialBarState.themeButtonWidth <= 40, "theme preference control is a compact icon button");
     assertEqual(initialBarState.renderingIconCount, 1, "rendering mode control uses an icon");
     assertEqual(initialBarState.themeIconCount, 1, "theme preference control uses an icon");
+    assert(initialBarState.preferenceBorders.every((border) => border === "0px"), "reader preference icons have no circular outline");
+    assert(initialBarState.preferenceRadii.every((radius) => radius <= 2), "reader preference icons use low-radius hit areas");
     assertEqual(initialBarState.openDocumentsControlCount, 0, "reading bar removes the duplicate Documents control");
     assert(initialBarState.docIdentityText.includes("Checkout Intelligence Brief"), "reader column line carries document name");
     assert(initialBarState.docIdentityText.includes("README.md"), "reader column line carries document path");
@@ -1535,6 +1542,26 @@ async function verifyBrowser() {
     assertEqual(readingAfterClose.length, 1, "closing an inactive Reading List entry removes it");
     assertEqual(readingAfterClose[0], "architecture.md", "closing inactive entry keeps active document");
     await page.waitForSelector(".mermaid-figure svg", { timeout: 10000 });
+    const diagramEntryState = await page.$eval("[data-focus-diagram='diagram-0']", (button) => {
+      const rect = button.getBoundingClientRect();
+      const style = getComputedStyle(button);
+      return {
+        label: button.getAttribute("aria-label"),
+        text: button.textContent.trim(),
+        iconCount: button.querySelectorAll("svg").length,
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+        border: style.borderTopWidth,
+        radius: Number.parseFloat(style.borderTopLeftRadius)
+      };
+    });
+    assertEqual(diagramEntryState.label, "Open Diagram Focus", "diagram Focus entry has an explicit accessible label");
+    assertEqual(diagramEntryState.text, "", "diagram Focus entry removes the pill label");
+    assertEqual(diagramEntryState.iconCount, 1, "diagram Focus entry uses one focus icon");
+    assertEqual(diagramEntryState.width, 28, "diagram Focus entry keeps a compact stable width");
+    assertEqual(diagramEntryState.height, 28, "diagram Focus entry keeps a compact stable height");
+    assertEqual(diagramEntryState.border, "0px", "diagram Focus entry has no circular outline");
+    assert(diagramEntryState.radius <= 2, "diagram Focus entry uses pixel corners");
     await page.click(".zen-mode-button");
     await assertReadingPreference(page, "zen");
     await page.waitForSelector(".mermaid-figure svg", { timeout: 10000 });
@@ -1545,6 +1572,29 @@ async function verifyBrowser() {
     await assertSoftFocusSurface(page, "Diagram Focus", { theme: "dark" });
     await assertReadableSurface(page, ".focus-transform", "Diagram Focus object", { theme: "dark" });
     await assertReadableSurface(page, ".focus-transform svg", "Diagram SVG", { theme: "dark", requireSeparation: false });
+    const diagramFocusControls = await page.evaluate(() => {
+      const close = document.querySelector(".focus-close");
+      const iconButtons = [...document.querySelectorAll(".focus-icon-button")];
+      const textButtons = [...document.querySelectorAll(".focus-text-button")];
+      return {
+        closeLabel: close.getAttribute("aria-label"),
+        closeText: close.textContent.trim(),
+        closeIconCount: close.querySelectorAll("svg").length,
+        iconButtonCount: iconButtons.length,
+        iconBorders: iconButtons.map((button) => getComputedStyle(button).borderTopWidth),
+        iconRadii: iconButtons.map((button) => Number.parseFloat(getComputedStyle(button).borderTopLeftRadius)),
+        textButtonCount: textButtons.length,
+        textRadii: textButtons.map((button) => Number.parseFloat(getComputedStyle(button).borderTopLeftRadius))
+      };
+    });
+    assertEqual(diagramFocusControls.closeLabel, "Close Diagram Focus", "Diagram Focus close icon has an explicit label");
+    assertEqual(diagramFocusControls.closeText, "", "Diagram Focus close action removes the Esc pill");
+    assertEqual(diagramFocusControls.closeIconCount, 1, "Diagram Focus close action uses one icon");
+    assertEqual(diagramFocusControls.iconButtonCount, 3, "Diagram Focus uses icon buttons for close and zoom");
+    assert(diagramFocusControls.iconBorders.every((border) => border === "0px"), "Diagram Focus icon buttons have no circular outlines");
+    assert(diagramFocusControls.iconRadii.every((radius) => radius <= 2), "Diagram Focus icon buttons use pixel corners");
+    assertEqual(diagramFocusControls.textButtonCount, 3, "Diagram Focus keeps three explicit text modes");
+    assert(diagramFocusControls.textRadii.every((radius) => radius <= 2), "Diagram Focus text modes are flat rather than pills");
     await page.screenshot({ path: "/tmp/danmd-focus-diagram-dark-desktop.png", fullPage: false });
     const readableScale = await scalePercent(page);
     assert(readableScale >= 85, "Diagram Focus starts at readable scale");
@@ -1575,6 +1625,26 @@ async function verifyBrowser() {
     await page.waitForSelector(".table-figure");
     await expectText(page, ".markdown-body h1", "Checkout Route Decision Matrix");
     await waitForDocPath(page, "decision-matrix.md");
+    const tableEntryState = await page.$eval("[data-focus-table='table-1']", (button) => {
+      const rect = button.getBoundingClientRect();
+      const style = getComputedStyle(button);
+      return {
+        label: button.getAttribute("aria-label"),
+        text: button.textContent.trim(),
+        iconCount: button.querySelectorAll("svg").length,
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+        border: style.borderTopWidth,
+        radius: Number.parseFloat(style.borderTopLeftRadius)
+      };
+    });
+    assertEqual(tableEntryState.label, "Open Table Focus", "table Focus entry has an explicit accessible label");
+    assertEqual(tableEntryState.text, "", "table Focus entry removes the pill label");
+    assertEqual(tableEntryState.iconCount, 1, "table Focus entry uses one focus icon");
+    assertEqual(tableEntryState.width, 28, "table Focus entry keeps a compact stable width");
+    assertEqual(tableEntryState.height, 28, "table Focus entry keeps a compact stable height");
+    assertEqual(tableEntryState.border, "0px", "table Focus entry has no circular outline");
+    assert(tableEntryState.radius <= 2, "table Focus entry uses pixel corners");
     await assertThemeSurface(page, ".table-figure", "dark inline table figure", "dark");
     await assertThemeSurface(page, ".markdown-table td", "dark inline table cells", "dark");
     const inlineTableState = await page.evaluate(() => {
@@ -1646,6 +1716,27 @@ async function verifyBrowser() {
     await assertReadableSurface(page, ".table-focus-wrap table", "Table Focus object", { theme: "dark" });
     await expectText(page, ".focus-doc", "decision-matrix.md");
     await expectText(page, ".focus-section", "Decision Log");
+    const tableFocusControls = await page.evaluate(() => {
+      const close = document.querySelector(".focus-close");
+      const textButtons = [...document.querySelectorAll(".focus-layer-table .focus-text-button")];
+      const closeStyle = getComputedStyle(close);
+      return {
+        closeLabel: close.getAttribute("aria-label"),
+        closeText: close.textContent.trim(),
+        closeIconCount: close.querySelectorAll("svg").length,
+        closeBorder: closeStyle.borderTopWidth,
+        closeRadius: Number.parseFloat(closeStyle.borderTopLeftRadius),
+        textButtonCount: textButtons.length,
+        textRadii: textButtons.map((button) => Number.parseFloat(getComputedStyle(button).borderTopLeftRadius))
+      };
+    });
+    assertEqual(tableFocusControls.closeLabel, "Close Table Focus", "Table Focus close icon has an explicit label");
+    assertEqual(tableFocusControls.closeText, "", "Table Focus close action removes the Esc pill");
+    assertEqual(tableFocusControls.closeIconCount, 1, "Table Focus close action uses one icon");
+    assertEqual(tableFocusControls.closeBorder, "0px", "Table Focus close icon has no circular outline");
+    assert(tableFocusControls.closeRadius <= 2, "Table Focus close icon uses pixel corners");
+    assertEqual(tableFocusControls.textButtonCount, 4, "Table Focus keeps four explicit text actions");
+    assert(tableFocusControls.textRadii.every((radius) => radius <= 2), "Table Focus text actions are flat rather than pills");
 
     const stickyState = await page.evaluate(() => {
       const wrap = document.querySelector("#table-focus-wrap");

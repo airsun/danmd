@@ -1,0 +1,103 @@
+- generic [ref=e4]:
+  - complementary "Reading workspace" [ref=e5]:
+    - generic [ref=e6]:
+      - generic [ref=e7]:
+        - generic [ref=e8]: Reading
+        - generic [ref=e9]: "2"
+      - generic [ref=e10]:
+        - generic [ref=e11]:
+          - button "code-runbook.md code-runbook.md" [ref=e12] [cursor=pointer]:
+            - generic [ref=e13]: code-runbook.md
+            - generic [ref=e14]: code-runbook.md
+          - button "Close code-runbook.md" [ref=e15] [cursor=pointer]:
+            - img [ref=e16]
+        - generic [ref=e18]:
+          - button "README.md README.md" [ref=e19] [cursor=pointer]:
+            - generic [ref=e20]: README.md
+            - generic [ref=e21]: README.md
+          - button "Close README.md" [ref=e22] [cursor=pointer]:
+            - img [ref=e23]
+    - generic [ref=e25]:
+      - generic [ref=e26]:
+        - generic [ref=e27]: Related
+        - generic [ref=e28]: "4"
+      - generic [ref=e29]:
+        - button "architecture.md architecture.md" [ref=e30] [cursor=pointer]:
+          - generic [ref=e31]: architecture.md
+          - generic [ref=e32]: architecture.md
+        - button "decision-matrix.md decision-matrix.md" [ref=e33] [cursor=pointer]:
+          - generic [ref=e34]: decision-matrix.md
+          - generic [ref=e35]: decision-matrix.md
+        - button "failure-case.md failure-case.md" [ref=e36] [cursor=pointer]:
+          - generic [ref=e37]: failure-case.md
+          - generic [ref=e38]: failure-case.md
+        - button "operations.md operations.md" [ref=e39] [cursor=pointer]:
+          - generic [ref=e40]: operations.md
+          - generic [ref=e41]: operations.md
+  - main [ref=e42]:
+    - generic [ref=e43]:
+      - generic "code-runbook.md" [ref=e44]:
+        - generic [ref=e45]: Checkout Route Code Runbook
+        - generic [ref=e46]: code-runbook.md
+      - generic "Reader preferences" [ref=e47]:
+        - button "Standard ▾" [ref=e49] [cursor=pointer]:
+          - generic [ref=e50]: Standard
+          - text: ▾
+        - button "System ▾" [ref=e52] [cursor=pointer]:
+          - generic [ref=e53]: System
+          - text: ▾
+      - button "Open 2 documents" [ref=e54] [cursor=pointer]:
+        - img [ref=e55]
+        - generic [ref=e58]: Open 2
+        - generic [ref=e59]: "2"
+    - article [ref=e61]:
+      - heading "Checkout Route Code Runbook" [level=1] [ref=e62]
+      - paragraph [ref=e63]:
+        - text: Operational notes often mix prose with small pieces of source, payloads, and commands. This page is intentionally code-heavy so
+        - code [ref=e64]: danmd
+        - text: can be tested as a reader rather than a mini editor.
+      - heading "Route Decision Helper" [level=2] [ref=e65]
+      - figure "js Copy code Open Code Focus" [ref=e66]:
+        - generic [ref=e67]:
+          - generic [ref=e68]: js
+          - button "Copy code" [ref=e69] [cursor=pointer]: "[copy]"
+          - button "Open Code Focus" [ref=e70] [cursor=pointer]: "[focus]"
+        - code [ref=e73]: "export function chooseRoute(signal) { const degraded = signal.errorRate > 0.02 || signal.p95LatencyMs > 850; if (degraded && signal.fallbackHealthy) { return { action: \"shift-traffic\", percent: 20, reason: \"primary route degraded\" }; } return { action: \"observe\", percent: 0, reason: \"no customer-facing symptom yet\" }; }"
+      - heading "Route Payload" [level=2] [ref=e74]
+      - figure "json Copy code Open Code Focus" [ref=e75]:
+        - generic [ref=e76]:
+          - generic [ref=e77]: json
+          - button "Copy code" [ref=e78] [cursor=pointer]: "[copy]"
+          - button "Open Code Focus" [ref=e79] [cursor=pointer]: "[focus]"
+        - code [ref=e82]:
+          - text: "{ \"route\": \"card-us-east\", \"fallback\": \"card-us-central\", \"window\": \"10m\", \"signal\": { \"errorRate\": 0.028, \"p95LatencyMs\": 940, \"fallbackHealthy\":"
+          - generic [ref=e83]: "true"
+          - text: "} }"
+      - heading "Operator Command" [level=2] [ref=e84]
+      - figure "bash Copy code Open Code Focus" [ref=e85]:
+        - generic [ref=e86]:
+          - generic [ref=e87]: bash
+          - button "Copy code" [ref=e88] [cursor=pointer]: "[copy]"
+          - button "Open Code Focus" [ref=e89] [cursor=pointer]: "[focus]"
+        - code [ref=e92]: danmd examples/demo-workspace/code-runbook.md --no-open
+      - heading "Long Inspection Command" [level=2] [ref=e93]
+      - figure "sh Copy code Open Code Focus" [ref=e94]:
+        - generic [ref=e95]:
+          - generic [ref=e96]: sh
+          - button "Copy code" [ref=e97] [cursor=pointer]: "[copy]"
+          - button "Open Code Focus" [ref=e98] [cursor=pointer]: "[focus]"
+        - code [ref=e101]: curl -sS "https://checkout.internal.example/routes/card-us-east?window=10m&include=latency,error-rate,retry-budget,operator-decision,incident-correlation,downstream-channel-health" | jq '.decision'
+      - heading "Plain Notes" [level=2] [ref=e102]
+      - figure "plain text Copy code Open Code Focus" [ref=e103]:
+        - generic [ref=e104]:
+          - generic [ref=e105]: plain text
+          - button "Copy code" [ref=e106] [cursor=pointer]: "[copy]"
+          - button "Open Code Focus" [ref=e107] [cursor=pointer]: "[focus]"
+        - code [ref=e110]: "Plain code remains escaped: <operator decision> & \"route shift\" are text, not HTML."
+      - heading "Unsupported Pseudocode" [level=2] [ref=e111]
+      - figure "routeplan Copy code Open Code Focus" [ref=e112]:
+        - generic [ref=e113]:
+          - generic [ref=e114]: routeplan
+          - button "Copy code" [ref=e115] [cursor=pointer]: "[copy]"
+          - button "Open Code Focus" [ref=e116] [cursor=pointer]: "[focus]"
+        - code [ref=e119]: route card-us-east when error-rate > 2% then shift-traffic

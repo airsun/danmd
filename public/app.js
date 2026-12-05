@@ -1080,6 +1080,14 @@ function renderCloseIcon(className) {
   `;
 }
 
+function renderFocusEntryIcon() {
+  return `
+    <svg class="focus-entry-icon" aria-hidden="true" viewBox="0 0 16 16" focusable="false">
+      <path d="M6 3H3v3M10 3h3v3M3 10v3h3M13 10v3h-3" fill="none" stroke="currentColor" stroke-width="1.4"/>
+    </svg>
+  `;
+}
+
 function renderMarkdown(content) {
   const markdown = window.markdownit({
     html: false,
@@ -1111,7 +1119,7 @@ function renderMarkdown(content) {
       return `
         <figure class="mermaid-figure" id="figure-${diagramId}" data-diagram-id="${diagramId}" tabindex="0">
           <div class="mermaid-canvas" data-mermaid-canvas="${diagramId}">Rendering diagram...</div>
-          <button class="figure-focus" data-focus-diagram="${diagramId}" type="button">Focus</button>
+          <button class="figure-focus" data-focus-diagram="${diagramId}" type="button" aria-label="Open Diagram Focus" title="Open Diagram Focus">${renderFocusEntryIcon()}</button>
         </figure>
       `;
     }
@@ -1160,7 +1168,7 @@ function renderMarkdown(content) {
     return `
           ${self.renderToken(tokens, index, options)}
         </div>
-        <button class="figure-focus table-figure-focus" data-focus-table="${escapeAttr(tableId)}" type="button">Focus</button>
+        <button class="figure-focus table-figure-focus" data-focus-table="${escapeAttr(tableId)}" type="button" aria-label="Open Table Focus" title="Open Table Focus">${renderFocusEntryIcon()}</button>
       </figure>
     `;
   };
@@ -2538,18 +2546,18 @@ function renderDiagramFocusLayer() {
           <span class="focus-doc">${escapeHtml(displayName(focus.documentPath))}</span>
           <span class="focus-section">${escapeHtml(focus.section || "Diagram")}</span>
         </div>
-        <button class="focus-close" data-focus-action="close" type="button">Esc</button>
+        <button class="focus-close focus-icon-button" data-focus-action="close" type="button" aria-label="Close Diagram Focus" title="Close Diagram Focus">${renderCloseIcon("focus-close-icon")}</button>
       </header>
       <section id="focus-stage" class="focus-stage">
         ${isSource ? renderFocusSource() : renderFocusDiagram()}
       </section>
       <footer class="focus-tools">
-        <button data-focus-action="readable" type="button">Readable</button>
-        <button data-focus-action="zoom-out" type="button" aria-label="Zoom out">${renderMinusIcon()}</button>
+        <button class="focus-text-button" data-focus-action="readable" type="button">Readable</button>
+        <button class="focus-icon-button" data-focus-action="zoom-out" type="button" aria-label="Zoom out" title="Zoom out">${renderMinusIcon()}</button>
         <span id="focus-scale" class="focus-scale">${Math.round(focus.scale * 100)}%</span>
-        <button data-focus-action="zoom-in" type="button" aria-label="Zoom in">${renderPlusIcon()}</button>
-        <button class="${focus.mode === "overview" ? "is-active" : ""}" data-focus-action="overview" type="button">Overview</button>
-        <button class="${isSource ? "is-active" : ""}" data-focus-action="source" type="button">Source</button>
+        <button class="focus-icon-button" data-focus-action="zoom-in" type="button" aria-label="Zoom in" title="Zoom in">${renderPlusIcon()}</button>
+        <button class="focus-text-button ${focus.mode === "overview" ? "is-active" : ""}" data-focus-action="overview" type="button">Overview</button>
+        <button class="focus-text-button ${isSource ? "is-active" : ""}" data-focus-action="source" type="button">Source</button>
       </footer>
     </div>
   `;
@@ -2571,16 +2579,16 @@ function renderTableFocus() {
           <span class="focus-doc">${escapeHtml(displayName(focus.documentPath))}</span>
           <span class="focus-section">${escapeHtml(focus.section || "Table")}</span>
         </div>
-        <button class="focus-close" data-focus-action="close" type="button">Esc</button>
+        <button class="focus-close focus-icon-button" data-focus-action="close" type="button" aria-label="Close Table Focus" title="Close Table Focus">${renderCloseIcon("focus-close-icon")}</button>
       </header>
       <section id="focus-stage" class="focus-stage table-focus-stage">
         ${isSource ? renderFocusSource() : renderFocusTable(density)}
       </section>
       <footer class="focus-tools">
-        <button class="${!isSource && density === "comfortable" ? "is-active" : ""}" data-focus-action="density-comfortable" type="button">Comfort</button>
-        <button class="${!isSource && density === "compact" ? "is-active" : ""}" data-focus-action="density-compact" type="button">Compact</button>
-        <button class="${isSource ? "is-active" : ""}" data-focus-action="source" type="button">Source</button>
-        <button data-focus-action="copy-table" type="button">Copy Markdown</button>
+        <button class="focus-text-button ${!isSource && density === "comfortable" ? "is-active" : ""}" data-focus-action="density-comfortable" type="button">Comfort</button>
+        <button class="focus-text-button ${!isSource && density === "compact" ? "is-active" : ""}" data-focus-action="density-compact" type="button">Compact</button>
+        <button class="focus-text-button ${isSource ? "is-active" : ""}" data-focus-action="source" type="button">Source</button>
+        <button class="focus-text-button" data-focus-action="copy-table" type="button">Copy Markdown</button>
         <span class="copy-feedback" aria-live="polite">${escapeHtml(focus.copyStatus)}</span>
       </footer>
     </div>

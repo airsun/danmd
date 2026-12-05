@@ -1,0 +1,342 @@
+- generic [active] [ref=e1]:
+  - generic [ref=e2]:
+    - complementary [ref=e3]:
+      - generic [ref=e5]: danmd
+      - generic [ref=e6]:
+        - generic [ref=e7]:
+          - generic [ref=e8]: Reading
+          - generic [ref=e9]:
+            - generic [ref=e10] [cursor=pointer]:
+              - img [ref=e12]
+              - generic [ref=e15]:
+                - generic [ref=e16]: architecture-decision-record
+                - generic [ref=e17]: docs/adr/architecture-decision-record.md
+              - button "×" [ref=e18]
+            - generic [ref=e19] [cursor=pointer]:
+              - img [ref=e21]
+              - generic [ref=e24]:
+                - generic [ref=e25]: api-design
+                - generic [ref=e26]: docs/api/api-design.md
+              - button "×" [ref=e27]
+            - generic [ref=e28] [cursor=pointer]:
+              - img [ref=e30]
+              - generic [ref=e33]:
+                - generic [ref=e34]: getting-started
+                - generic [ref=e35]: docs/getting-started.md
+              - button "×" [ref=e36]
+        - generic [ref=e37]:
+          - generic [ref=e38]: Related
+          - generic [ref=e39]:
+            - generic [ref=e40] [cursor=pointer]:
+              - img [ref=e42]
+              - generic [ref=e45]:
+                - generic [ref=e46]: deployment-guide
+                - generic [ref=e47]: docs/api/deployment-guide.md
+            - generic [ref=e48] [cursor=pointer]:
+              - img [ref=e50]
+              - generic [ref=e53]:
+                - generic [ref=e54]: openapi-spec
+                - generic [ref=e55]: docs/api/openapi-spec.yaml
+    - main [ref=e56]:
+      - generic [ref=e58]:
+        - generic [ref=e59]:
+          - generic [ref=e60]: architecture-decision-record
+          - generic [ref=e61]: docs/adr/architecture-decision-record.md
+        - generic [ref=e62]:
+          - button "Standard ▾" [ref=e63] [cursor=pointer]
+          - button "Open 3" [ref=e64] [cursor=pointer]
+      - generic [ref=e67]:
+        - heading "architecture decision record" [level=1] [ref=e68]
+        - paragraph [ref=e69]: docs/adr/architecture-decision-record.md
+        - paragraph [ref=e70]:
+          - text: An
+          - strong [ref=e71]: architecture decision record
+          - text: (ADR) captures a significant architectural choice made during software development, along with its context, consequences, and the rationale that led to it.
+        - heading "Status" [level=2] [ref=e72]
+        - paragraph [ref=e73]:
+          - generic [ref=e74]: Accepted
+        - heading "Context" [level=2] [ref=e75]
+        - paragraph [ref=e76]: We are building a distributed task scheduler that must tolerate partial network partitions between regional clusters. The system processes ~120k tasks per minute at peak, with a p99 latency target of 800ms for task dispatch.
+        - paragraph [ref=e77]:
+          - text: "Three architectural patterns were evaluated:"
+          - strong [ref=e78]: event-driven choreography
+          - text: via a shared message bus,
+          - strong [ref=e79]: centralized orchestration
+          - text: with a single scheduler, and
+          - strong [ref=e80]: federated scheduling
+          - text: with per-region leaders.
+        - heading "Decision Flow" [level=2] [ref=e81]
+        - paragraph [ref=e82]: "The following flowchart captures the decision tree that led to choosing federated scheduling:"
+        - figure [ref=e83]:
+          - generic [ref=e84]: mermaid
+          - document [ref=e87]:
+            - generic [ref=e89]:
+              - generic [ref=e96]:
+                - paragraph [ref=e102]: "Yes"
+                - paragraph [ref=e108]: "No"
+                - paragraph [ref=e114]: Strong regional affinity
+                - paragraph [ref=e120]: Weak / global
+              - generic [ref=e121]:
+                - paragraph [ref=e128]: Distributed Task Scheduler
+                - paragraph [ref=e135]: Partition tolerance required?
+                - paragraph [ref=e142]: Data locality alignment?
+                - paragraph [ref=e149]: Centralized Orchestrator
+                - paragraph [ref=e156]: Federated Scheduling
+                - paragraph [ref=e163]: Event-Driven Choreography
+                - paragraph [ref=e170]: Raft group per region
+                - paragraph [ref=e177]: Independent task queues
+                - paragraph [ref=e184]:
+                  - text: Cross-region forwarding
+                  - text: with idempotency keys
+                - paragraph [ref=e191]: Single global queue
+                - paragraph [ref=e198]:
+                  - text: Shared message bus
+                  - text: with competing consumers
+          - button "Focus" [ref=e200] [cursor=pointer]
+        - heading "Decision" [level=2] [ref=e201]
+        - paragraph [ref=e202]:
+          - text: We will use
+          - strong [ref=e203]: federated scheduling
+          - text: with Raft-based leader election per region. Each region maintains its own task queue and independently schedules work. Cross-region task forwarding uses idempotency keys to guarantee exactly-once delivery.
+        - blockquote [ref=e204]:
+          - text: The core insight is that task ownership is naturally partitioned by region — a task submitted in
+          - code [ref=e205]: us-east-1
+          - text: rarely needs to be executed in
+          - code [ref=e206]: eu-west-1
+          - text: . This alignment between data locality and scheduling reduces cross-region chatter by ~94% compared to the centralized alternative.
+        - heading "API Request Flow" [level=2] [ref=e207]
+        - paragraph [ref=e208]: "Task submission and polling follow a clean async request pattern:"
+        - figure [ref=e209]:
+          - generic [ref=e210]: mermaid
+          - document [ref=e213]:
+            - generic [ref=e216]: Worker
+            - generic [ref=e219]: Region Queue
+            - generic [ref=e222]: Scheduler
+            - generic [ref=e225]: API Gateway
+            - generic [ref=e228]: Client
+            - generic [ref=e232]: Worker
+            - generic [ref=e236]: Region Queue
+            - generic [ref=e240]: Scheduler
+            - generic [ref=e244]: API Gateway
+            - generic [ref=e248]: Client
+            - generic [ref=e251]: "Idempotency-Key: abc123"
+            - generic [ref=e252]: POST /tasks
+            - generic [ref=e253]: enqueue(task, key)
+            - generic [ref=e254]: Check idempotency
+            - generic [ref=e256]: Push to region queue
+            - generic [ref=e257]: "TaskToken {id, region, ts}"
+            - generic [ref=e258]: 202 Accepted
+            - generic [ref=e259]: Dequeue next task
+            - generic [ref=e260]: Execute payload
+            - generic [ref=e262]: Report status
+            - generic [ref=e263]: "GET /tasks/{token}"
+            - generic [ref=e264]: poll(token)
+            - generic [ref=e265]: "{status, progress, result}"
+            - generic [ref=e266]: 200 OK
+          - button "Focus" [ref=e268] [cursor=pointer]
+        - heading "Implementation Notes" [level=2] [ref=e269]
+        - paragraph [ref=e270]:
+          - text: Each region runs a small Raft group (3 nodes) for leader election and task log replication. The
+          - code [ref=e271]: Scheduler
+          - text: "interface is the primary extension point:"
+        - figure [ref=e272]:
+          - generic [ref=e273]:
+            - generic [ref=e274]: rust
+            - generic [ref=e275]:
+              - button "copy" [ref=e276] [cursor=pointer]
+              - button "focus" [ref=e277] [cursor=pointer]
+          - code [ref=e280]: "/// Core scheduler interface — single writer, many readers. /// Each region runs its own Scheduler behind a Raft group. pub trait Scheduler: Send + Sync { /// Enqueue a task for execution. Returns a token the caller /// can use to poll for completion or cancel. /// /// Idempotency: supplying the same `idempotency_key` /// returns the existing token without re-enqueuing. fn enqueue( &self, task: TaskDefinition, idempotency_key: String, ) -> Result<TaskToken, EnqueueError>; /// Poll the current status of a previously enqueued task. /// Returns `TaskStatus::Unknown` if the token is invalid /// or has expired (TTL: 72h). fn poll(&self, token: &TaskToken) -> TaskStatus; /// Cancel a pending task. No-op if already executing. fn cancel(&self, token: &TaskToken) -> bool; }"
+        - paragraph [ref=e281]:
+          - text: The
+          - code [ref=e282]: TaskDefinition
+          - text: struct carries the payload, priority, deadline, and an optional routing hint for region-affinity. Deadlines are enforced by each region leader independently — a task that exceeds its deadline is moved to the dead-letter queue and surfaced via the
+          - code [ref=e283]: /ops/dead-letter
+          - text: dashboard.
+        - heading "Trade-offs" [level=2] [ref=e284]
+        - figure [ref=e285]:
+          - table [ref=e288]:
+            - rowgroup [ref=e289]:
+              - row "Aspect Federated Centralized Choreography" [ref=e290]:
+                - columnheader "Aspect" [ref=e291]
+                - columnheader "Federated" [ref=e292]
+                - columnheader "Centralized" [ref=e293]
+                - columnheader "Choreography" [ref=e294]
+            - rowgroup [ref=e295]:
+              - row "Latency (p99) 420ms 680ms 910ms" [ref=e296]:
+                - cell "Latency (p99)" [ref=e297]
+                - cell "420ms" [ref=e298]
+                - cell "680ms" [ref=e299]
+                - cell "910ms" [ref=e300]
+              - row "Consistency Strong per-region Global strong Eventual" [ref=e301]:
+                - cell "Consistency" [ref=e302]
+                - cell "Strong per-region" [ref=e303]
+                - cell "Global strong" [ref=e304]
+                - cell "Eventual" [ref=e305]
+              - row "Partition tolerance Full Degraded Partial" [ref=e306]:
+                - cell "Partition tolerance" [ref=e307]
+                - cell "Full" [ref=e308]
+                - cell "Degraded" [ref=e309]
+                - cell "Partial" [ref=e310]
+              - row "Operational complexity Moderate Low High" [ref=e311]:
+                - cell "Operational complexity" [ref=e312]
+                - cell "Moderate" [ref=e313]
+                - cell "Low" [ref=e314]
+                - cell "High" [ref=e315]
+          - button "Focus" [ref=e317] [cursor=pointer]
+        - heading "Domain Model" [level=2] [ref=e318]
+        - paragraph [ref=e319]: "Key entities and their relationships in the scheduling domain:"
+        - figure [ref=e320]:
+          - generic [ref=e321]: mermaid
+          - document [ref=e324]:
+            - generic [ref=e326]:
+              - generic [ref=e331]:
+                - paragraph [ref=e337]: enqueues
+                - paragraph [ref=e343]: issues
+                - paragraph [ref=e349]: claims
+                - paragraph [ref=e355]: expires to
+                - generic [ref=e360]: "1"
+                - generic [ref=e365]: "1"
+                - generic [ref=e370]: "1"
+                - generic [ref=e375]: "1"
+                - generic [ref=e379]: "*"
+                - generic [ref=e383]: "*"
+                - generic [ref=e387]: "1"
+                - generic [ref=e391]: 0..1
+              - generic [ref=e392]:
+                - generic [ref=e393]:
+                  - paragraph [ref=e402]: Scheduler
+                  - generic [ref=e403]:
+                    - paragraph [ref=e408]: "-queues: Map<Region, Queue>"
+                    - paragraph [ref=e413]: "-raft: RaftNode"
+                  - generic [ref=e414]:
+                    - paragraph [ref=e419]: "+enqueue(task, key) : TaskToken"
+                    - paragraph [ref=e424]: "+poll(token) : TaskStatus"
+                    - paragraph [ref=e429]: "+cancel(token) : bool"
+                - generic [ref=e430]:
+                  - paragraph [ref=e439]: TaskDefinition
+                  - generic [ref=e440]:
+                    - paragraph [ref=e445]: "+payload: Vec<u8>"
+                    - paragraph [ref=e450]: "+priority: Priority"
+                    - paragraph [ref=e455]: "+deadline: DateTime<Utc>"
+                    - paragraph [ref=e460]: "+routingHint: Option<Region>"
+                - generic [ref=e461]:
+                  - paragraph [ref=e470]: TaskToken
+                  - generic [ref=e471]:
+                    - paragraph [ref=e476]: "+id: Uuid"
+                    - paragraph [ref=e481]: "+region: Region"
+                    - paragraph [ref=e486]: "+createdAt: DateTime<Utc>"
+                - generic [ref=e487]:
+                  - paragraph [ref=e496]: Worker
+                  - generic [ref=e497]:
+                    - paragraph [ref=e502]: "+region: Region"
+                    - paragraph [ref=e507]: "+capacity: u16"
+                  - generic [ref=e508]:
+                    - paragraph [ref=e513]: "+process(task) : Result<Output, Error>"
+                    - paragraph [ref=e518]: "+heartbeat() : Health"
+                - generic [ref=e519]:
+                  - paragraph [ref=e528]: DeadLetter
+                  - generic [ref=e529]:
+                    - paragraph [ref=e534]: "+task: TaskDefinition"
+                    - paragraph [ref=e539]: "+reason: FailureReason"
+                    - paragraph [ref=e544]: "+retryCount: u8"
+                    - paragraph [ref=e549]: "+archivedAt: DateTime<Utc>"
+          - button "Focus" [ref=e551] [cursor=pointer]
+        - heading "Configuration" [level=2] [ref=e552]
+        - paragraph [ref=e553]: "Region leader election and queue behaviour is controlled via a single TOML configuration, validated at startup:"
+        - figure [ref=e554]:
+          - generic [ref=e555]:
+            - generic [ref=e556]: toml
+            - generic [ref=e557]:
+              - button "copy" [ref=e558] [cursor=pointer]
+              - button "focus" [ref=e559] [cursor=pointer]
+          - code [ref=e562]: "[scheduler] region = \"us-east-1\" raft_port = 9300 heartbeat_interval_ms = 500 election_timeout_ms = 2000 [queue] max_depth = 100_000 dead_letter_ttl_hours = 72 batch_size = 64 [worker] max_concurrent = 16 cpu_limit_pct = 80 memory_limit_mb = 4096 [forwarding] enabled = true max_hops = 3 timeout_ms = 5000"
+        - heading "Deployment Topology" [level=2] [ref=e563]
+        - paragraph [ref=e564]: "Regional scheduler instances and their relationships across three active regions:"
+        - figure [ref=e565]:
+          - table [ref=e568]:
+            - rowgroup [ref=e569]:
+              - row "Region Raft Nodes Workers Peak Throughput Avg Latency Failover Target" [ref=e570]:
+                - columnheader "Region" [ref=e571]
+                - columnheader "Raft Nodes" [ref=e572]
+                - columnheader "Workers" [ref=e573]
+                - columnheader "Peak Throughput" [ref=e574]
+                - columnheader "Avg Latency" [ref=e575]
+                - columnheader "Failover Target" [ref=e576]
+            - rowgroup [ref=e577]:
+              - row "us-east-1 3 48 52k / min 380ms us-east-2" [ref=e578]:
+                - cell "us-east-1" [ref=e579]:
+                  - code [ref=e580]: us-east-1
+                - cell "3" [ref=e581]
+                - cell "48" [ref=e582]
+                - cell "52k / min" [ref=e583]
+                - cell "380ms" [ref=e584]
+                - cell "us-east-2" [ref=e585]:
+                  - code [ref=e586]: us-east-2
+              - row "eu-west-1 3 36 41k / min 410ms eu-west-2" [ref=e587]:
+                - cell "eu-west-1" [ref=e588]:
+                  - code [ref=e589]: eu-west-1
+                - cell "3" [ref=e590]
+                - cell "36" [ref=e591]
+                - cell "41k / min" [ref=e592]
+                - cell "410ms" [ref=e593]
+                - cell "eu-west-2" [ref=e594]:
+                  - code [ref=e595]: eu-west-2
+              - row "ap-southeast-1 3 24 27k / min 450ms ap-southeast-2" [ref=e596]:
+                - cell "ap-southeast-1" [ref=e597]:
+                  - code [ref=e598]: ap-southeast-1
+                - cell "3" [ref=e599]
+                - cell "24" [ref=e600]
+                - cell "27k / min" [ref=e601]
+                - cell "450ms" [ref=e602]
+                - cell "ap-southeast-2" [ref=e603]:
+                  - code [ref=e604]: ap-southeast-2
+          - button "Focus" [ref=e606] [cursor=pointer]
+        - heading "Health Check" [level=2] [ref=e607]
+        - paragraph [ref=e608]: "Each scheduler exposes a health endpoint consumed by the cluster monitor. Example response:"
+        - figure [ref=e609]:
+          - generic [ref=e610]:
+            - generic [ref=e611]: json
+            - generic [ref=e612]:
+              - button "copy" [ref=e613] [cursor=pointer]
+              - button "focus" [ref=e614] [cursor=pointer]
+          - code [ref=e617]: "{ \"region\": \"us-east-1\", \"raft\": { \"role\": \"leader\", \"term\": 42, \"peers\": 3, \"last_log_index\": 1892341 }, \"queue\": { \"depth\": 847, \"oldest_age_ms\": 230, \"dead_letter_count_24h\": 12 }, \"workers\": { \"active\": 48, \"idle\": 6, \"busy\": 42, \"avg_utilization_pct\": 73.4 }, \"uptime_seconds\": 1209600 }"
+        - heading "Bootstrap Script" [level=2] [ref=e618]
+        - paragraph [ref=e619]: "New region provisioning is automated. Run this from the control plane:"
+        - figure [ref=e620]:
+          - generic [ref=e621]:
+            - generic [ref=e622]: shell
+            - generic [ref=e623]:
+              - button "copy" [ref=e624] [cursor=pointer]
+              - button "focus" [ref=e625] [cursor=pointer]
+          - code [ref=e628]:
+            - text: "#!/usr/bin/env bash set -euo pipefail REGION=\"${1:?Usage: $0 <region>}\" RAFT_NODES=\"${2:-3}\" echo \"==> Bootstrapping scheduler region: ${REGION}\" #"
+            - generic [ref=e629]: Generate cluster join token
+            - text: "JOIN_TOKEN=$(scheduler-cli token generate --region \"${REGION}\" --ttl 300) # Provision raft group for i in $(seq 1 \"${RAFT_NODES}\"); do scheduler-cli node init --region \"${REGION}\" --node-id \"raft-${i}\" --join-token \"${JOIN_TOKEN}\" --config \"/etc/scheduler/${REGION}.toml\" done # Verify quorum scheduler-cli health check --region \"${REGION}\" --wait-for-leader 30s echo \"==> Region ${REGION} ready\""
+        - heading "Error Classification" [level=2] [ref=e630]
+        - paragraph [ref=e631]: "Every failure mode maps to one of five categories. Understanding this taxonomy is essential for operators:"
+        - figure [ref=e632]:
+          - generic [ref=e633]:
+            - generic [ref=e634]: plain text
+            - generic [ref=e635]:
+              - button "copy" [ref=e636] [cursor=pointer]
+              - button "focus" [ref=e637] [cursor=pointer]
+          - code [ref=e640]: "EnqueueError ├── QueueFull — region queue at capacity; backpressure ├── InvalidPayload — task definition failed schema validation ├── DuplicateToken — idempotency key already consumed └── RaftUnavailable — leader election in progress; retry TaskStatus ├── Pending — waiting in queue ├── Running — assigned to a worker ├── Completed { .. } — success with output ├── Failed { reason } — execution error with stack ├── DeadLettered { .. }— exceeded deadline or retry count └── Cancelled — explicitly cancelled by client"
+        - heading "Consequences" [level=2] [ref=e641]
+        - list [ref=e642]:
+          - listitem [ref=e643]:
+            - strong [ref=e644]: "Positive:"
+            - text: Regional autonomy means an outage in one region does not affect scheduling elsewhere. Observed 99.97% availability during the March 2025 us-east-1 partial partition.
+          - listitem [ref=e645]:
+            - strong [ref=e646]: "Positive:"
+            - text: Per-region queues keep p99 dispatch latency at 420ms — well under our 800ms target — because tasks never traverse a WAN hop for scheduling decisions.
+          - listitem [ref=e647]:
+            - strong [ref=e648]: "Negative:"
+            - text: Cross-region task forwarding adds latency when it does occur (~180ms overhead). Mitigated by the 94% reduction in cross-region traffic.
+          - listitem [ref=e649]:
+            - strong [ref=e650]: "Negative:"
+            - text: "Operational burden increased: each region requires a monitored Raft group. We added a shared"
+            - code [ref=e651]: raft-health
+            - text: dashboard and automated leader-step-down playbooks.
+        - separator [ref=e652]
+        - paragraph [ref=e653]: "Last updated 2026-05-14 · Author: platform-team · Supersedes: ADR-012 (centralized scheduler)"
+  - text: ▾

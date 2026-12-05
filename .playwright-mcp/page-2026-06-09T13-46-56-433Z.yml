@@ -1,0 +1,141 @@
+- generic [active] [ref=e1]:
+  - generic [ref=e2]:
+    - complementary [ref=e3]:
+      - generic [ref=e5]: danmd
+      - generic [ref=e6]:
+        - generic [ref=e7]:
+          - generic [ref=e8]: Reading
+          - generic [ref=e9]:
+            - generic [ref=e10] [cursor=pointer]:
+              - img [ref=e12]
+              - generic [ref=e15]:
+                - generic [ref=e16]: architecture-decision-record
+                - generic [ref=e17]: docs/adr/architecture-decision-record.md
+              - button "×" [ref=e18]
+            - generic [ref=e19] [cursor=pointer]:
+              - img [ref=e21]
+              - generic [ref=e24]:
+                - generic [ref=e25]: api-design
+                - generic [ref=e26]: docs/api/api-design.md
+              - button "×" [ref=e27]
+            - generic [ref=e28] [cursor=pointer]:
+              - img [ref=e30]
+              - generic [ref=e33]:
+                - generic [ref=e34]: getting-started
+                - generic [ref=e35]: docs/getting-started.md
+              - button "×" [ref=e36]
+        - generic [ref=e37]:
+          - generic [ref=e38]: Related
+          - generic [ref=e39]:
+            - generic [ref=e40] [cursor=pointer]:
+              - img [ref=e42]
+              - generic [ref=e45]:
+                - generic [ref=e46]: deployment-guide
+                - generic [ref=e47]: docs/api/deployment-guide.md
+            - generic [ref=e48] [cursor=pointer]:
+              - img [ref=e50]
+              - generic [ref=e53]:
+                - generic [ref=e54]: openapi-spec
+                - generic [ref=e55]: docs/api/openapi-spec.yaml
+    - main [ref=e56]:
+      - generic [ref=e58]:
+        - generic [ref=e59]:
+          - generic [ref=e60]: architecture-decision-record
+          - generic [ref=e61]: docs/adr/architecture-decision-record.md
+        - generic [ref=e62]:
+          - button "Standard ▾" [ref=e63] [cursor=pointer]
+          - button "Open 3" [ref=e64] [cursor=pointer]
+      - generic [ref=e67]:
+        - heading "architecture decision record" [level=1] [ref=e68]
+        - paragraph [ref=e69]: docs/adr/architecture-decision-record.md
+        - paragraph [ref=e70]:
+          - text: An
+          - strong [ref=e71]: architecture decision record
+          - text: (ADR) captures a significant architectural choice made during software development, along with its context, consequences, and the rationale that led to it.
+        - heading "Status" [level=2] [ref=e72]
+        - paragraph [ref=e73]:
+          - generic [ref=e74]: Accepted
+        - heading "Context" [level=2] [ref=e75]
+        - paragraph [ref=e76]: We are building a distributed task scheduler that must tolerate partial network partitions between regional clusters. The system processes ~120k tasks per minute at peak, with a p99 latency target of 800ms for task dispatch.
+        - paragraph [ref=e77]:
+          - text: "Three architectural patterns were evaluated:"
+          - strong [ref=e78]: event-driven choreography
+          - text: via a shared message bus,
+          - strong [ref=e79]: centralized orchestration
+          - text: with a single scheduler, and
+          - strong [ref=e80]: federated scheduling
+          - text: with per-region leaders.
+        - heading "Decision" [level=2] [ref=e81]
+        - paragraph [ref=e82]:
+          - text: We will use
+          - strong [ref=e83]: federated scheduling
+          - text: with Raft-based leader election per region. Each region maintains its own task queue and independently schedules work. Cross-region task forwarding uses idempotency keys to guarantee exactly-once delivery.
+        - blockquote [ref=e84]:
+          - text: The core insight is that task ownership is naturally partitioned by region — a task submitted in
+          - code [ref=e85]: us-east-1
+          - text: rarely needs to be executed in
+          - code [ref=e86]: eu-west-1
+          - text: . This alignment between data locality and scheduling reduces cross-region chatter by ~94% compared to the centralized alternative.
+        - heading "Trade-offs" [level=2] [ref=e87]
+        - table [ref=e88]:
+          - rowgroup [ref=e89]:
+            - row "Aspect Federated Centralized Choreography" [ref=e90]:
+              - columnheader "Aspect" [ref=e91]
+              - columnheader "Federated" [ref=e92]
+              - columnheader "Centralized" [ref=e93]
+              - columnheader "Choreography" [ref=e94]
+          - rowgroup [ref=e95]:
+            - row "Latency (p99) 420ms 680ms 910ms" [ref=e96]:
+              - cell "Latency (p99)" [ref=e97]
+              - cell "420ms" [ref=e98]
+              - cell "680ms" [ref=e99]
+              - cell "910ms" [ref=e100]
+            - row "Consistency Strong per-region Global strong Eventual" [ref=e101]:
+              - cell "Consistency" [ref=e102]
+              - cell "Strong per-region" [ref=e103]
+              - cell "Global strong" [ref=e104]
+              - cell "Eventual" [ref=e105]
+            - row "Partition tolerance Full Degraded Partial" [ref=e106]:
+              - cell "Partition tolerance" [ref=e107]
+              - cell "Full" [ref=e108]
+              - cell "Degraded" [ref=e109]
+              - cell "Partial" [ref=e110]
+            - row "Operational complexity Moderate Low High" [ref=e111]:
+              - cell "Operational complexity" [ref=e112]
+              - cell "Moderate" [ref=e113]
+              - cell "Low" [ref=e114]
+              - cell "High" [ref=e115]
+        - heading "Implementation Notes" [level=2] [ref=e116]
+        - paragraph [ref=e117]:
+          - text: Each region runs a small Raft group (3 nodes) for leader election and task log replication. The
+          - code [ref=e118]: Scheduler
+          - text: "interface is the primary extension point:"
+        - code [ref=e120]:
+          - text: "interface Scheduler { /// Enqueue a task for execution. Returns a task token /// that can be used to poll for completion. /// /// Idempotency: supplying the same"
+          - code [ref=e121]: idempotencyKey
+          - text: "/// returns the existing task token without re-enqueuing. fn enqueue( task: TaskDefinition, idempotency_key: String, ) -> Result<TaskToken, EnqueueError>; /// Poll the current status of a previously enqueued task. fn poll(token: TaskToken) -> TaskStatus; }"
+        - paragraph [ref=e122]:
+          - text: The
+          - code [ref=e123]: TaskDefinition
+          - text: struct carries the payload, priority, deadline, and an optional routing hint for region-affinity. Deadlines are enforced by each region leader independently — a task that exceeds its deadline is moved to the dead-letter queue and surfaced via the
+          - code [ref=e124]: /ops/dead-letter
+          - text: dashboard.
+        - heading "Consequences" [level=2] [ref=e125]
+        - list [ref=e126]:
+          - listitem [ref=e127]:
+            - strong [ref=e128]: "Positive:"
+            - text: Regional autonomy means an outage in one region does not affect scheduling elsewhere. Observed 99.97% availability during the March 2025 us-east-1 partial partition.
+          - listitem [ref=e129]:
+            - strong [ref=e130]: "Positive:"
+            - text: Per-region queues keep p99 dispatch latency at 420ms — well under our 800ms target — because tasks never traverse a WAN hop for scheduling decisions.
+          - listitem [ref=e131]:
+            - strong [ref=e132]: "Negative:"
+            - text: Cross-region task forwarding adds latency when it does occur (~180ms overhead). Mitigated by the 94% reduction in cross-region traffic.
+          - listitem [ref=e133]:
+            - strong [ref=e134]: "Negative:"
+            - text: "Operational burden increased: each region requires a monitored Raft group. We added a shared"
+            - code [ref=e135]: raft-health
+            - text: dashboard and automated leader-step-down playbooks.
+        - separator [ref=e136]
+        - paragraph [ref=e137]: "Last updated 2026-05-14 · Author: platform-team · Supersedes: ADR-012 (centralized scheduler)"
+  - text: ▾

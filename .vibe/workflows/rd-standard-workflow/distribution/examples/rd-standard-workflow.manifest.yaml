@@ -1,0 +1,111 @@
+schema_version: 0.1
+
+package:
+  id: rd-standard-workflow
+  version: 0.1.0
+  source: packages/rd-standard-workflow
+
+targets:
+  default_root: .vibe/workflows/rd-standard-workflow
+  ledger: .vibe/workflow-packages.lock.yaml
+
+assets:
+  - id: package.readme
+    source: README.md
+    target: .vibe/workflows/rd-standard-workflow/README.md
+    kind: file
+    ownership: package-managed
+    update_strategy: replace-if-clean
+    required: true
+    removal_policy: delete-if-clean
+
+  - id: package.contract
+    source: package.yaml
+    target: .vibe/workflows/rd-standard-workflow/package.yaml
+    kind: file
+    ownership: package-managed
+    update_strategy: replace-if-clean
+    required: true
+    removal_policy: delete-if-clean
+
+  - id: roles
+    source: roles/
+    target: .vibe/workflows/rd-standard-workflow/roles/
+    kind: directory
+    ownership: package-managed
+    update_strategy: replace-if-clean
+    required: true
+    removal_policy: delete-if-clean
+
+  - id: protocols
+    source: protocols/
+    target: .vibe/workflows/rd-standard-workflow/protocols/
+    kind: directory
+    ownership: package-managed
+    update_strategy: replace-if-clean
+    required: true
+    removal_policy: delete-if-clean
+
+  - id: conversation.signals
+    source: conversation-signals.md
+    target: .vibe/workflows/rd-standard-workflow/conversation-signals.md
+    kind: file
+    ownership: package-managed
+    update_strategy: replace-if-clean
+    required: true
+    removal_policy: delete-if-clean
+
+  - id: claude-code.instructions
+    source: adapters/claude-code/adapter.yaml
+    target: CLAUDE.md
+    kind: managed-section
+    ownership: package-managed
+    update_strategy: managed-section
+    runtime: claude-code
+    required: false
+    overlays:
+      - id: project-context
+        scope: project
+      - id: team-rules
+        scope: team
+      - id: personal-notes
+        scope: personal
+    removal_policy: manual
+
+  - id: codex.adapter
+    source: adapters/codex/adapter.yaml
+    target: .vibe/workflows/rd-standard-workflow/adapters/codex/adapter.yaml
+    kind: file
+    ownership: package-managed
+    update_strategy: replace-if-clean
+    runtime: codex
+    required: true
+    removal_policy: delete-if-clean
+
+policies:
+  - id: claude-code.permissions
+    runtime: claude-code
+    source: adapters/claude-code/policy.yaml
+    target: .claude/settings.local.json
+    kind: policy
+    ownership: package-managed
+    merge_strategy: permission-union
+    required: false
+
+  - id: codex.defaults
+    runtime: codex
+    source: adapters/codex/policy.yaml
+    target: .codex/settings.toml
+    kind: policy
+    ownership: package-managed
+    merge_strategy: manual
+    required: false
+
+self_heal:
+  interactive: preview-backup-confirm
+  non_interactive: stop
+
+dry_run:
+  report: required
+  writes_files: false
+  writes_ledger: false

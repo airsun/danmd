@@ -1,0 +1,334 @@
+<style>
+  #deep-zen-reveal-model {
+    display: grid;
+    gap: 1rem;
+  }
+
+  #deep-zen-reveal-model .state-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 0.75rem;
+  }
+
+  #deep-zen-reveal-model .state {
+    min-width: 0;
+  }
+
+  #deep-zen-reveal-model .state-label {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.45rem;
+  }
+
+  #deep-zen-reveal-model .state-label strong {
+    font-weight: 500;
+  }
+
+  #deep-zen-reveal-model .state-label span {
+    color: var(--muted-foreground);
+  }
+
+  #deep-zen-reveal-model .reader-frame {
+    position: relative;
+    min-height: 18rem;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--background);
+  }
+
+  #deep-zen-reveal-model .progress {
+    position: absolute;
+    z-index: 4;
+    top: 0;
+    left: 0;
+    width: 46%;
+    height: 2px;
+    background: var(--viz-series-1);
+  }
+
+  #deep-zen-reveal-model .edge-signal {
+    position: absolute;
+    z-index: 4;
+    top: 42%;
+    left: 0;
+    width: 2px;
+    height: 2.4rem;
+    background: var(--viz-series-1);
+  }
+
+  #deep-zen-reveal-model .doc {
+    width: 58%;
+    margin: 3.1rem auto 2rem;
+  }
+
+  #deep-zen-reveal-model .doc-name {
+    margin-bottom: 0.45rem;
+    color: var(--muted-foreground);
+  }
+
+  #deep-zen-reveal-model .doc-title,
+  #deep-zen-reveal-model .doc-section {
+    font-weight: 500;
+  }
+
+  #deep-zen-reveal-model .doc-title {
+    margin-bottom: 0.9rem;
+  }
+
+  #deep-zen-reveal-model .doc-section {
+    margin: 1.25rem 0 0.6rem;
+  }
+
+  #deep-zen-reveal-model .line {
+    height: 0.38rem;
+    margin-bottom: 0.48rem;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--foreground) 17%, transparent);
+  }
+
+  #deep-zen-reveal-model .line.medium { width: 78%; }
+  #deep-zen-reveal-model .line.short { width: 56%; }
+
+  #deep-zen-reveal-model .top-overlay {
+    position: absolute;
+    z-index: 3;
+    top: 0;
+    right: 0;
+    left: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.75rem;
+    padding: 0.45rem 0.65rem;
+    border-bottom: 1px solid var(--border);
+    background: color-mix(in srgb, var(--background) 92%, transparent);
+    box-shadow: 0 0.35rem 1rem color-mix(in srgb, var(--foreground) 8%, transparent);
+  }
+
+  #deep-zen-reveal-model .top-meta {
+    min-width: 0;
+  }
+
+  #deep-zen-reveal-model .top-meta strong,
+  #deep-zen-reveal-model .top-meta span {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  #deep-zen-reveal-model .top-meta strong {
+    font-weight: 500;
+  }
+
+  #deep-zen-reveal-model .top-meta span {
+    color: var(--muted-foreground);
+  }
+
+  #deep-zen-reveal-model .tool-row {
+    display: flex;
+    gap: 0.3rem;
+  }
+
+  #deep-zen-reveal-model .tool-dot {
+    display: grid;
+    width: 1.65rem;
+    height: 1.65rem;
+    place-items: center;
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    color: var(--muted-foreground);
+  }
+
+  #deep-zen-reveal-model .rail-overlay {
+    position: absolute;
+    z-index: 3;
+    inset: 0 auto 0 0;
+    width: min(78%, 15rem);
+    border-right: 1px solid var(--border);
+    background: var(--card);
+    color: var(--card-foreground);
+    box-shadow: 0.5rem 0 1rem color-mix(in srgb, var(--foreground) 10%, transparent);
+  }
+
+  #deep-zen-reveal-model .rail-brand,
+  #deep-zen-reveal-model .rail-heading,
+  #deep-zen-reveal-model .rail-entry {
+    display: flex;
+    align-items: center;
+  }
+
+  #deep-zen-reveal-model .rail-brand {
+    min-height: 2.75rem;
+    padding: 0 0.75rem;
+    border-bottom: 1px solid var(--border);
+    font-weight: 500;
+  }
+
+  #deep-zen-reveal-model .rail-heading {
+    justify-content: space-between;
+    padding: 0.9rem 0.75rem 0.35rem;
+    color: var(--muted-foreground);
+  }
+
+  #deep-zen-reveal-model .rail-entry {
+    gap: 0.45rem;
+    min-height: 2rem;
+    padding: 0.35rem 0.75rem;
+  }
+
+  #deep-zen-reveal-model .rail-entry.current {
+    background: var(--accent);
+    color: var(--accent-foreground);
+  }
+
+  #deep-zen-reveal-model .file-mark {
+    width: 0.55rem;
+    height: 0.7rem;
+    flex: 0 0 auto;
+    border: 1px solid currentColor;
+    border-radius: 1px;
+  }
+
+  #deep-zen-reveal-model .intent-note {
+    position: absolute;
+    z-index: 5;
+    right: 0.5rem;
+    bottom: 0.5rem;
+    padding: 0.18rem 0.35rem;
+    border-radius: 3px;
+    background: var(--muted);
+    color: var(--muted-foreground);
+  }
+
+  #deep-zen-reveal-model .model-choice {
+    width: 100%;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.75rem;
+    align-items: start;
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--foreground);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  #deep-zen-reveal-model .model-choice.is-selected {
+    border-color: var(--primary);
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+
+  #deep-zen-reveal-model .model-letter {
+    display: grid;
+    width: 1.75rem;
+    height: 1.75rem;
+    place-items: center;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+    font-weight: 500;
+  }
+
+  #deep-zen-reveal-model .model-copy strong {
+    display: block;
+    margin-bottom: 0.2rem;
+    font-weight: 500;
+  }
+
+  @media (max-width: 520px) {
+    #deep-zen-reveal-model .reader-frame { min-height: 15rem; }
+    #deep-zen-reveal-model .doc { width: 68%; }
+  }
+</style>
+
+<div id="deep-zen-reveal-model">
+  <div class="state-grid" aria-label="Deep Zen interaction states">
+    <section class="state">
+      <div class="state-label">
+        <strong>Idle</strong>
+        <span class="text-small">只读文档</span>
+      </div>
+      <div class="reader-frame">
+        <div class="progress" aria-hidden="true"></div>
+        <div class="edge-signal" aria-hidden="true"></div>
+        <article class="doc">
+          <div class="doc-name text-small">README.md</div>
+          <div class="doc-title">Checkout Intelligence Brief</div>
+          <div class="line"></div><div class="line"></div><div class="line medium"></div>
+          <div class="doc-section">Reading Path</div>
+          <div class="line"></div><div class="line short"></div>
+        </article>
+      </div>
+    </section>
+
+    <section class="state">
+      <div class="state-label">
+        <strong>Top intent</strong>
+        <span class="text-small">只唤出阅读工具</span>
+      </div>
+      <div class="reader-frame">
+        <div class="progress" aria-hidden="true"></div>
+        <div class="edge-signal" aria-hidden="true"></div>
+        <div class="top-overlay">
+          <div class="top-meta text-small">
+            <strong>Checkout Intelligence Brief</strong>
+            <span>README.md</span>
+          </div>
+          <div class="tool-row" aria-label="Reader tools">
+            <span class="tool-dot">Z</span><span class="tool-dot">Aa</span><span class="tool-dot">◫</span>
+          </div>
+        </div>
+        <article class="doc">
+          <div class="doc-name text-small">README.md</div>
+          <div class="doc-title">Checkout Intelligence Brief</div>
+          <div class="line"></div><div class="line"></div><div class="line medium"></div>
+          <div class="doc-section">Reading Path</div>
+          <div class="line"></div><div class="line short"></div>
+        </article>
+        <span class="intent-note text-small">top edge</span>
+      </div>
+    </section>
+
+    <section class="state">
+      <div class="state-label">
+        <strong>Left intent</strong>
+        <span class="text-small">只唤出文档工作台</span>
+      </div>
+      <div class="reader-frame">
+        <div class="progress" aria-hidden="true"></div>
+        <article class="doc">
+          <div class="doc-name text-small">README.md</div>
+          <div class="doc-title">Checkout Intelligence Brief</div>
+          <div class="line"></div><div class="line"></div><div class="line medium"></div>
+          <div class="doc-section">Reading Path</div>
+          <div class="line"></div><div class="line short"></div>
+        </article>
+        <aside class="rail-overlay" aria-label="Reading workspace preview">
+          <div class="rail-brand">danmd</div>
+          <div class="rail-heading text-small"><span>Reading</span><span>3</span></div>
+          <div class="rail-entry current"><span class="file-mark"></span><span>README.md</span></div>
+          <div class="rail-entry"><span class="file-mark"></span><span>architecture.md</span></div>
+          <div class="rail-entry"><span class="file-mark"></span><span>operations.md</span></div>
+          <div class="rail-heading text-small"><span>Related</span><span>2</span></div>
+          <div class="rail-entry"><span class="file-mark"></span><span>decision-matrix.md</span></div>
+        </aside>
+        <span class="intent-note text-small">left edge</span>
+      </div>
+    </section>
+  </div>
+
+  <button class="model-choice" type="button" data-choice="independent-reveal" onclick="toggleSelect(this)">
+    <span class="model-letter">A</span>
+    <span class="model-copy">
+      <strong>独立显现</strong>
+      <span>顶部只负责标题与阅读工具，左侧只负责 Reading / Related。两者均覆盖正文、不触发布局重排，离开意图区后延迟收起。</span>
+    </span>
+  </button>
+</div>
